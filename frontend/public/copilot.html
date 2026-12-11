@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Título neutro de propósito: aparece no Mission Control e em kCGWindowName. -->
+  <title>Notas</title>
+  <link rel="stylesheet" href="copilot.css">
+</head>
+<body>
+  <!--
+    Painel do copiloto (fork local). Regras do guia de janela protegida:
+    sem atributo title (tooltip é outra janela), sem <select> nem menu nativo
+    (popups não herdam o flag de captura). Só controles inline.
+  -->
+  <header>
+    <span id="rec" class="pill">parado</span>
+    <span id="prot" class="pill">verificando captura…</span>
+  </header>
+
+  <div id="warn" class="warn" hidden>
+    <strong>O sistema não confirmou que este painel está fora da captura de tela.</strong>
+    <p>O conteúdo fica oculto até você decidir. Se estiver compartilhando a tela, compartilhe uma janela específica em vez da tela inteira.</p>
+    <button id="reveal" type="button">Mostrar mesmo assim</button>
+  </div>
+
+  <main id="content">
+    <section>
+      <div class="row">
+        <h2>Dicas ao vivo</h2>
+        <button id="tipsNow" type="button" class="ghost">Atualizar agora</button>
+      </div>
+      <pre id="tips" class="out muted">As dicas aparecem aqui durante a gravação.</pre>
+    </section>
+
+    <section>
+      <h2>Pergunta</h2>
+      <textarea id="question" rows="2" placeholder="Em branco = responder à última pergunta feita na reunião"></textarea>
+      <details>
+        <summary>Contexto extra</summary>
+        <textarea id="context" rows="3" placeholder="Cole aqui o que o modelo precisa saber (opcional)"></textarea>
+      </details>
+      <div class="row">
+        <button id="ask" type="button">Perguntar</button>
+        <span id="askHint" class="hint"></span>
+      </div>
+      <pre id="answer" class="out" hidden></pre>
+    </section>
+
+    <section>
+      <div class="row">
+        <h2>Nota final</h2>
+        <button id="note" type="button" class="ghost">Gerar agora</button>
+      </div>
+      <p id="noteStatus" class="hint">Gerada ao parar a gravação e salva como Markdown.</p>
+    </section>
+
+    <section>
+      <details id="settings">
+        <summary>Configuração</summary>
+        <label>Endpoint compatível com OpenAI<input id="endpoint" type="text" spellcheck="false"></label>
+        <label>Chave de API (opcional)<input id="api_key" type="password" autocomplete="off"></label>
+        <label>Modelo rápido (dicas e perguntas)<input id="fast_model" type="text" spellcheck="false"></label>
+        <label>Modelo forte (nota final)<input id="strong_model" type="text" spellcheck="false"></label>
+        <label>Intervalo das dicas, em segundos<input id="interval_secs" type="number" min="12" step="1"></label>
+        <label>Pasta das notas (em branco = Documentos/Meetily Notas)<input id="notes_dir" type="text" spellcheck="false"></label>
+        <label class="check"><input id="loop_enabled" type="checkbox"> Dicas automáticas durante a gravação</label>
+        <label class="check"><input id="auto_note" type="checkbox"> Gerar a nota final ao parar a gravação</label>
+        <label class="check"><input id="protect_main_window" type="checkbox"> Tirar também a janela principal da captura</label>
+        <p id="mainProt" class="hint"></p>
+        <div class="row">
+          <button id="save" type="button">Salvar</button>
+          <span id="saveStatus" class="hint"></span>
+        </div>
+        <p class="hint">Fora da captura é best-effort: o macOS não garante, e câmera, espelhamento ou captura no nível do display continuam vendo a tela. Com provedor de nuvem, o texto da transcrição sai da máquina; o áudio nunca sai.</p>
+      </details>
+    </section>
+  </main>
+
+  <script src="copilot.js"></script>
+</body>
+</html>

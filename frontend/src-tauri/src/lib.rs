@@ -40,6 +40,7 @@ pub mod analytics;
 pub mod api;
 pub mod audio;
 pub mod config;
+pub mod copilot; // fork local: copiloto + painel fora da captura
 pub mod console_utils;
 pub mod database;
 pub mod doodle;
@@ -573,6 +574,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(whisper_engine::parallel_commands::ParallelProcessorState::new())
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
@@ -714,6 +716,9 @@ pub fn run() {
             } else {
                 log::warn!("Failed to resolve resource directory for templates");
             }
+
+            // Fork local: copiloto de reunião + painel fora da captura de tela
+            copilot::init(_app.handle());
 
             Ok(())
         })
@@ -951,6 +956,14 @@ pub fn run() {
             audio::import::start_import_audio_command,
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
+            // Fork local: copiloto
+            copilot::copilot_get_state,
+            copilot::copilot_save_config,
+            copilot::copilot_show_panel,
+            copilot::copilot_tips_now,
+            copilot::copilot_ask,
+            copilot::copilot_final_note,
+            copilot::copilot_set_main_protection,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

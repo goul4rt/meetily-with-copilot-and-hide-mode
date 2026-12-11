@@ -1,0 +1,3 @@
+[toolchain]
+# Fork local: tauri-build 2.6 e ort-sys quebram com o layout de build-dir do cargo 1.100+ (ver commit 21de5b5).
+channel = "1.99.1"

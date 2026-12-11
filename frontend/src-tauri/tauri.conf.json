@@ -23,6 +23,7 @@
             }
         ],
         "macOSPrivateApi": true,
+        "withGlobalTauri": true,
         "security": {
             "csp": {
                 "default-src": "'self'",
@@ -74,6 +75,18 @@
                                 }
                             ]
                         }
+                    ]
+                },
+                {
+                    "identifier": "copilot",
+                    "description": "Painel do copiloto (fork local): eventos e controle da própria janela",
+                    "windows": [
+                        "copilot"
+                    ],
+                    "permissions": [
+                        "core:event:default",
+                        "core:window:default",
+                        "core:app:default"
                     ]
                 }
             ]
