@@ -141,6 +141,9 @@
     }).catch(contextError);
   });
 
+  $('showNotch').addEventListener('click', () => invoke('copilot_show_notch').catch(() => {}));
+  listen('copilot-context', (event) => setContext(event.payload));
+
   $('reveal').addEventListener('click', () => {
     revealed = true;
     $('warn').hidden = true;

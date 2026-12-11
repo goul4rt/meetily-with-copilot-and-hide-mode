@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <!-- Título neutro de propósito: aparece no Mission Control e em kCGWindowName. -->
+  <title>Notas</title>
+  <link rel="stylesheet" href="notch.css">
+</head>
+<body>
+  <!--
+    Notch do copiloto (fork local): pílula presa no topo da tela, abaixo do entalhe.
+    Mesmas regras do painel: sem atributo title, sem <select> nem menu nativo.
+  -->
+  <div id="island">
+    <div id="top"></div>
+    <div id="header" role="button" tabindex="0">
+      <span id="dot"></span>
+      <span id="mode">Conversa</span>
+      <span id="headline"></span>
+      <span id="thinking" hidden><i></i><i></i><i></i></span>
+      <span id="chevron"></span>
+    </div>
+    <div id="body">
+      <div id="warn" hidden>
+        <p>O sistema não confirmou que esta janela está fora da captura de tela. Se estiver compartilhando a tela inteira, o conteúdo pode aparecer.</p>
+        <button id="reveal" type="button">Mostrar mesmo assim</button>
+      </div>
+      <div id="answerBox" hidden>
+        <div class="row"><span class="label answer">Resposta</span><button id="closeAnswer" type="button" class="link">fechar</button></div>
+        <div id="answer"></div>
+      </div>
+      <div id="tips"></div>
+      <div id="actions">
+        <button id="ask" type="button">Responder agora</button>
+        <button id="refresh" type="button" class="link">Atualizar</button>
+        <button id="panel" type="button" class="link">Painel</button>
+        <span id="keys">⌃⌥Espaço responde · ⌃⌥H esconde</span>
+      </div>
+    </div>
+  </div>
+  <script src="notch.js"></script>
+</body>
+</html>

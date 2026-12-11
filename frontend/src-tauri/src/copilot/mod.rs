@@ -23,6 +23,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const PANEL: &str = "copilot";
+/// Pílula no topo da tela, encostada no entalhe: a superfície de olhar rápido.
+const NOTCH: &str = "notch";
+/// Tamanho do notch fechado (a altura não conta a faixa da barra de menus).
+const NOTCH_COLLAPSED: (f64, f64) = (340.0, 34.0);
 const SUMMARY_MARK: &str = "===RESUMO===";
 /// Intervalo mínimo entre chamadas do loop (limita custo: no máximo ~5 por minuto).
 const MIN_GAP_SECS: u64 = 12;
@@ -143,6 +147,14 @@ static SESSION: Lazy<Mutex<Session>> = Lazy::new(|| Mutex::new(Session::default(
 static CONTEXT: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::new(None));
 static LOOP_BUSY: AtomicBool = AtomicBool::new(false);
 static NOTE_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Manda o evento para as duas janelas do copiloto (painel e notch).
+fn ui_emit<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) -> tauri::Result<()> {
+    for label in [PANEL, NOTCH] {
+        app.emit_to(label, event, payload.clone())?;
+    }
+    Ok(())
+}
 
 fn cfg() -> CopilotConfig {
     CONFIG.lock().unwrap().clone()
@@ -327,7 +339,7 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
     };
     if window.trim().is_empty() {
         let error = "Ainda não há transcrição nesta gravação.".to_string();
-        let _ = app.emit_to(PANEL, "copilot-tips", json!({"error": error, "done": true}));
+        let _ = ui_emit(&app, "copilot-tips", json!({"error": error, "done": true}));
         LOOP_BUSY.store(false, Ordering::SeqCst);
         return Err(error);
     }
@@ -345,9 +357,7 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
     let system = system_prompt(Role::Tips, briefing.as_ref(), "");
     let emitter = app.clone();
     let result = chat_stream(&config, &config.fast_model, &system, &user, 800, move |full| {
-        let _ = emitter.emit_to(
-            PANEL,
-            "copilot-tips",
+        let _ = ui_emit(&emitter, "copilot-tips",
             json!({"text": visible_tips(full), "done": false}),
         );
     })
@@ -365,12 +375,12 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
                 }
                 session.covered = upto;
             }
-            let _ = app.emit_to(PANEL, "copilot-tips", json!({"text": tips, "done": true}));
+            let _ = ui_emit(&app, "copilot-tips", json!({"text": tips, "done": true}));
             Ok(())
         }
         Err(error) => {
             log::warn!("Copiloto: falha no loop de dicas");
-            let _ = app.emit_to(PANEL, "copilot-tips", json!({"error": error, "done": true}));
+            let _ = ui_emit(&app, "copilot-tips", json!({"error": error, "done": true}));
             Err(error)
         }
     }
@@ -499,7 +509,7 @@ async fn build_final_note(app: &AppHandle) -> Result<String, String> {
     let system = system_prompt(Role::Note, briefing.as_ref(), &config.note_style);
     let emitter = app.clone();
     let body = chat_stream(&config, &config.strong_model, &system, &user, 6000, move |full| {
-        let _ = emitter.emit_to(PANEL, "copilot-note", json!({"text": full, "done": false}));
+        let _ = ui_emit(&emitter, "copilot-note", json!({"text": full, "done": false}));
     })
     .await?;
 
@@ -540,6 +550,30 @@ mod sharing {
     }
 
     const OPTION_INCLUDING_WINDOW: u32 = 1 << 3;
+    /// NSStatusWindowLevel: acima da barra de menus (NSMainMenuWindowLevel = 24).
+    const STATUS_WINDOW_LEVEL: isize = 25;
+    /// canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary.
+    const NOTCH_BEHAVIOR: usize = 1 | (1 << 4) | (1 << 6) | (1 << 8);
+
+    /// Põe a janela por cima da barra de menus (para encostar no entalhe), em todas as
+    /// mesas e por cima de app em tela cheia (Zoom, Meet). AppKit só na thread principal.
+    pub fn float_over_menu_bar(window: &tauri::WebviewWindow) {
+        let Ok(pointer) = window.ns_window() else {
+            return;
+        };
+        let address = pointer as usize;
+        let _ = window.run_on_main_thread(move || {
+            let ns_window = address as *mut objc::runtime::Object;
+            if ns_window.is_null() {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![ns_window, setLevel: STATUS_WINDOW_LEVEL];
+                let behavior: usize = msg_send![ns_window, collectionBehavior];
+                let _: () = msg_send![ns_window, setCollectionBehavior: behavior | NOTCH_BEHAVIOR];
+            }
+        });
+    }
     const CF_NUMBER_SINT32: isize = 3;
 
     /// Estado real no WindowServer: 0 = none (fora da captura), 1 = readOnly.
@@ -580,15 +614,19 @@ mod sharing {
     pub fn server_state(_window: &tauri::WebviewWindow) -> Option<i32> {
         None
     }
+    pub fn float_over_menu_bar(_window: &tauri::WebviewWindow) {}
 }
 
 /// `panel`/`main`: estado no WindowServer (0 = fora da captura). `null` = sem janela ou sem leitura.
 fn protection(app: &AppHandle) -> serde_json::Value {
     let panel = app.get_webview_window(PANEL).and_then(|w| sharing::server_state(&w));
     let main = app.get_webview_window("main").and_then(|w| sharing::server_state(&w));
+    let notch = app.get_webview_window(NOTCH).and_then(|w| sharing::server_state(&w));
     json!({
         "panel": panel,
         "main": main,
+        "notch": notch,
+        "notch_enforced": notch == Some(0),
         "panel_enforced": panel == Some(0),
         "main_enforced": main == Some(0),
     })
@@ -620,8 +658,84 @@ async fn show_panel(app: &AppHandle) -> Result<(), String> {
     } else {
         log::warn!("Copiloto: o WindowServer não confirmou o painel fora da captura");
     }
-    let _ = app.emit_to(PANEL, "copilot-protection", state);
+    let _ = ui_emit(&app, "copilot-protection", state);
     Ok(())
+}
+
+/// Altura da barra de menus no monitor principal, em pontos: no MacBook com entalhe é a
+/// faixa que a câmera ocupa, e o conteúdo do notch começa logo abaixo dela.
+fn notch_top(window: &tauri::WebviewWindow) -> Option<f64> {
+    let monitor = window.primary_monitor().ok().flatten()?;
+    let inset = monitor.work_area().position.y - monitor.position().y;
+    Some((f64::from(inset) / monitor.scale_factor()).max(0.0))
+}
+
+/// Centraliza o notch no topo do monitor principal com `height` de conteúdo abaixo da
+/// barra de menus. Devolve a altura dessa barra, para a página saber onde começar.
+fn place_notch(window: &tauri::WebviewWindow, width: f64, height: f64) -> Result<f64, String> {
+    use tauri::{LogicalPosition, LogicalSize};
+    let monitor = window
+        .primary_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("Não achei o monitor principal.")?;
+    let scale = monitor.scale_factor();
+    let origin = monitor.position().to_logical::<f64>(scale);
+    let screen = monitor.size().to_logical::<f64>(scale);
+    let top = notch_top(window).unwrap_or(0.0);
+    window
+        .set_size(LogicalSize::new(width, top + height))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(LogicalPosition::new(origin.x + (screen.width - width) / 2.0, origin.y))
+        .map_err(|e| e.to_string())?;
+    Ok(top)
+}
+
+async fn show_notch(app: &AppHandle) -> Result<(), String> {
+    let window = match app.get_webview_window(NOTCH) {
+        Some(window) => window,
+        None => {
+            // Mesmas regras do painel: proteção no builder, antes do primeiro show.
+            let window = WebviewWindowBuilder::new(app, NOTCH, WebviewUrl::App("notch.html".into()))
+                .title("Notas")
+                .inner_size(NOTCH_COLLAPSED.0, NOTCH_COLLAPSED.1 + 40.0)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .resizable(false)
+                .content_protected(true)
+                .always_on_top(true)
+                .visible_on_all_workspaces(true)
+                .skip_taskbar(true)
+                .focused(false)
+                .accept_first_mouse(true)
+                .visible(false)
+                .build()
+                .map_err(|e| format!("Não consegui criar o notch: {}", e))?;
+            sharing::float_over_menu_bar(&window);
+            place_notch(&window, NOTCH_COLLAPSED.0, NOTCH_COLLAPSED.1)?;
+            window
+        }
+    };
+    window.show().map_err(|e| e.to_string())?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let state = protection(app);
+    if state["notch_enforced"] == json!(true) {
+        log::info!("Copiloto: notch fora da captura confirmado no WindowServer (sharingState=0)");
+    } else {
+        log::warn!("Copiloto: o WindowServer não confirmou o notch fora da captura");
+    }
+    let _ = ui_emit(app, "copilot-protection", state);
+    Ok(())
+}
+
+async fn toggle_notch(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(NOTCH) {
+        if window.is_visible().unwrap_or(false) {
+            return window.hide().map_err(|e| e.to_string());
+        }
+    }
+    show_notch(app).await
 }
 
 async fn toggle_panel(app: &AppHandle) -> Result<(), String> {
@@ -703,8 +817,8 @@ pub fn init(app: &AppHandle) {
         }
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = show_panel(&handle).await;
-            let _ = handle.emit_to(PANEL, "copilot-session", json!({"recording": true}));
+            let _ = show_notch(&handle).await;
+            let _ = ui_emit(&handle, "copilot-session", json!({"recording": true}));
         });
     });
 
@@ -735,6 +849,7 @@ pub fn init(app: &AppHandle) {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             let _ = show_panel(&handle).await;
+            let _ = show_notch(&handle).await;
         });
     }
     #[cfg(debug_assertions)]
@@ -757,7 +872,7 @@ async fn on_recording_stopped(app: AppHandle, payload: &str) -> Option<Result<St
             session.meeting_name = name;
         }
     }
-    let _ = app.emit_to(PANEL, "copilot-session", json!({"recording": false}));
+    let _ = ui_emit(&app, "copilot-session", json!({"recording": false}));
     if !cfg().auto_note {
         return None;
     }
@@ -817,6 +932,7 @@ async fn selftest(app: AppHandle) {
     }
     let lines = if folder.is_some() { INTERVIEW } else { LINES };
     let _ = show_panel(&app).await;
+    let _ = show_notch(&app).await;
     {
         let mut session = SESSION.lock().unwrap();
         *session = Session::default();
@@ -827,7 +943,7 @@ async fn selftest(app: AppHandle) {
             .map(|(i, text)| (format!("10:00:{:02}", i * 7), text.to_string()))
             .collect();
     }
-    let _ = app.emit_to(PANEL, "copilot-session", json!({"recording": true}));
+    let _ = ui_emit(&app, "copilot-session", json!({"recording": true}));
 
     let started = Instant::now();
     match run_tips(app.clone()).await {
@@ -875,7 +991,7 @@ fn register_shortcuts(app: &AppHandle, config: &CopilotConfig) {
             if event.state == ShortcutState::Pressed {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = show_panel(&app).await;
+                    let _ = show_notch(&app).await;
                     let _ = copilot_ask(app, None, None).await;
                 });
             }
@@ -889,7 +1005,7 @@ fn register_shortcuts(app: &AppHandle, config: &CopilotConfig) {
             if event.state == ShortcutState::Pressed {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = toggle_panel(&app).await;
+                    let _ = toggle_notch(&app).await;
                 });
             }
         });
@@ -916,6 +1032,7 @@ pub async fn copilot_get_state(app: AppHandle) -> Result<serde_json::Value, Stri
         "answer": session.answer,
         "note_path": session.note_path,
         "context": context_state(),
+        "notch_top": app.get_webview_window(NOTCH).and_then(|w| notch_top(&w)),
         "protection": protection(&app),
     }))
 }
@@ -956,7 +1073,9 @@ pub async fn copilot_set_context(
     };
     log::info!("Copiloto: modo {}", if next.is_some() { "entrevista" } else { "conversa" });
     *CONTEXT.lock().unwrap() = next;
-    Ok(context_state())
+    let state = context_state();
+    let _ = ui_emit(&app, "copilot-context", state.clone());
+    Ok(state)
 }
 
 #[tauri::command]
@@ -973,6 +1092,18 @@ pub async fn copilot_save_config(app: AppHandle, config: CopilotConfig) -> Resul
 #[tauri::command]
 pub async fn copilot_show_panel(app: AppHandle) -> Result<(), String> {
     show_panel(&app).await
+}
+
+#[tauri::command]
+pub async fn copilot_show_notch(app: AppHandle) -> Result<(), String> {
+    show_notch(&app).await
+}
+
+/// O notch pede o próprio tamanho (fechado ou aberto); devolve a altura da barra de menus.
+#[tauri::command]
+pub async fn copilot_notch_layout(app: AppHandle, width: f64, height: f64) -> Result<f64, String> {
+    let window = app.get_webview_window(NOTCH).ok_or("O notch não está aberto.")?;
+    place_notch(&window, width.clamp(240.0, 720.0), height.clamp(24.0, 640.0))
 }
 
 #[tauri::command]
@@ -999,7 +1130,7 @@ pub async fn copilot_ask(
     let context = context.unwrap_or_default();
     if window.trim().is_empty() && question.trim().is_empty() {
         let error = "Sem transcrição recente e sem pergunta digitada.".to_string();
-        let _ = app.emit_to(PANEL, "copilot-answer", json!({"error": error, "done": true}));
+        let _ = ui_emit(&app, "copilot-answer", json!({"error": error, "done": true}));
         return Err(error);
     }
 
@@ -1023,22 +1154,22 @@ pub async fn copilot_ask(
         user.push_str(&format!("Minha pergunta: {}", question.trim()));
     }
 
-    let _ = app.emit_to(PANEL, "copilot-answer", json!({"text": "", "done": false}));
+    let _ = ui_emit(&app, "copilot-answer", json!({"text": "", "done": false}));
     let emitter = app.clone();
     let system = system_prompt(Role::Ask, briefing.as_ref(), "");
     let result = chat_stream(&config, &config.fast_model, &system, &user, 900, move |full| {
-        let _ = emitter.emit_to(PANEL, "copilot-answer", json!({"text": full, "done": false}));
+        let _ = ui_emit(&emitter, "copilot-answer", json!({"text": full, "done": false}));
     })
     .await;
 
     match result {
         Ok(answer) => {
             SESSION.lock().unwrap().answer = answer.clone();
-            let _ = app.emit_to(PANEL, "copilot-answer", json!({"text": answer, "done": true}));
+            let _ = ui_emit(&app, "copilot-answer", json!({"text": answer, "done": true}));
             Ok(answer)
         }
         Err(error) => {
-            let _ = app.emit_to(PANEL, "copilot-answer", json!({"error": error, "done": true}));
+            let _ = ui_emit(&app, "copilot-answer", json!({"error": error, "done": true}));
             Err(error)
         }
     }
@@ -1050,18 +1181,18 @@ pub async fn copilot_final_note(app: AppHandle) -> Result<String, String> {
     if NOTE_BUSY.swap(true, Ordering::SeqCst) {
         return Err("A nota final já está sendo gerada.".into());
     }
-    let _ = app.emit_to(PANEL, "copilot-note", json!({"text": "", "done": false}));
+    let _ = ui_emit(&app, "copilot-note", json!({"text": "", "done": false}));
     let result = build_final_note(&app).await;
     NOTE_BUSY.store(false, Ordering::SeqCst);
     match &result {
         Ok(path) => {
             log::info!("Copiloto: nota final salva");
             SESSION.lock().unwrap().note_path = Some(path.clone());
-            let _ = app.emit_to(PANEL, "copilot-note", json!({"path": path, "done": true}));
+            let _ = ui_emit(&app, "copilot-note", json!({"path": path, "done": true}));
         }
         Err(error) => {
             log::warn!("Copiloto: nota final não foi gerada: {}", error);
-            let _ = app.emit_to(PANEL, "copilot-note", json!({"error": error, "done": true}));
+            let _ = ui_emit(&app, "copilot-note", json!({"error": error, "done": true}));
         }
     }
     result

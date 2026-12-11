@@ -966,6 +966,8 @@ pub fn run() {
             copilot::copilot_set_main_protection,
             copilot::copilot_list_contexts,
             copilot::copilot_set_context,
+            copilot::copilot_show_notch,
+            copilot::copilot_notch_layout,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

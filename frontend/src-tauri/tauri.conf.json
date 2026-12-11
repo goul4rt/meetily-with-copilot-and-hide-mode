@@ -81,7 +81,8 @@
                     "identifier": "copilot",
                     "description": "Painel do copiloto (fork local): eventos e controle da própria janela",
                     "windows": [
-                        "copilot"
+                        "copilot",
+                        "notch"
                     ],
                     "permissions": [
                         "core:event:default",
