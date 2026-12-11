@@ -9,7 +9,7 @@
   const { invoke } = tauri.core;
   const { listen } = tauri.event;
 
-  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir'];
+  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir', 'context_root', 'note_style'];
   const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window'];
   let config = {};
   let revealed = false; // o usuário escolheu ver mesmo sem a proteção confirmada
@@ -54,10 +54,57 @@
     $('askHint').textContent = config.ask_shortcut ? 'Atalho global: ' + config.ask_shortcut : '';
   }
 
+  // Modo entrevista: a vaga escolhida dá o material que o copiloto usa.
+  function setContext(context) {
+    const active = !!context;
+    $('ctxClear').hidden = !active;
+    $('ctxPicker').hidden = active;
+    $('ctxStatus').className = 'hint';
+    $('ctxStatus').textContent = active
+      ? context.folder + ' · ' + context.files.join(', ') + ' (' + Math.round(context.chars / 1000) + ' mil caracteres)'
+      : 'Conversa comum. Para ter apoio numa entrevista, busque a vaga abaixo antes de gravar.';
+    if ($('tips').classList.contains('muted')) {
+      $('tips').textContent = active
+        ? 'O apoio aparece aqui quando os entrevistadores fizerem uma pergunta.'
+        : 'As dicas aparecem aqui durante a gravação.';
+    }
+  }
+
+  function contextError(error) {
+    $('ctxStatus').className = 'hint error';
+    $('ctxStatus').textContent = String(error);
+  }
+
+  let listSeq = 0;
+  async function listContexts() {
+    const seq = ++listSeq;
+    const list = $('ctxList');
+    try {
+      const folders = await invoke('copilot_list_contexts', { query: $('ctxQuery').value });
+      if (seq !== listSeq) return; // chegou uma busca mais nova
+      list.replaceChildren(...folders.map((folder) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ghost item';
+        button.textContent = folder;
+        button.addEventListener('click', () => {
+          invoke('copilot_set_context', { folder }).then(setContext).catch(contextError);
+        });
+        return button;
+      }));
+      if (!folders.length) list.textContent = 'Nenhuma vaga com esse nome.';
+    } catch (error) {
+      list.replaceChildren();
+      contextError(error);
+    }
+  }
+
   async function refresh() {
     const state = await invoke('copilot_get_state');
     config = state.config;
     fillConfig();
+    setContext(state.context);
+    if (!state.context && config.context_root) listContexts();
     setRecording(state.recording);
     setProtection(state.protection);
     if (state.tips) setOutput('tips', { text: state.tips });
@@ -80,6 +127,18 @@
     else if (payload.path) status.textContent = 'Salva em ' + payload.path;
     else status.textContent = 'Gerando a nota final… ' + (payload.text ? payload.text.length + ' caracteres' : '');
     if (payload.done) $('note').disabled = false;
+  });
+
+  let listTimer = 0;
+  $('ctxQuery').addEventListener('input', () => {
+    clearTimeout(listTimer);
+    listTimer = setTimeout(listContexts, 150);
+  });
+  $('ctxClear').addEventListener('click', () => {
+    invoke('copilot_set_context', { folder: null }).then((context) => {
+      setContext(context);
+      listContexts();
+    }).catch(contextError);
   });
 
   $('reveal').addEventListener('click', () => {
@@ -121,6 +180,7 @@
       }
       status.className = 'hint';
       status.textContent = 'Salvo.';
+      if ($('ctxPicker').hidden === false) listContexts();
     } catch (error) {
       status.className = 'hint error';
       status.textContent = String(error);

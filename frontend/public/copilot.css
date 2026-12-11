@@ -98,3 +98,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .warn p { margin: 6px 0 0; }
 /* Proteção não confirmada: conteúdo mascarado até o usuário decidir. */
 main.masked { filter: blur(14px); pointer-events: none; user-select: none; }
+
+/* Lista de vagas: botões inline, porque menu nativo sairia da janela protegida. */
+.list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 190px; overflow-y: auto; color: var(--muted); font-size: 12px; }
+.list .item { text-align: left; overflow-wrap: anywhere; }

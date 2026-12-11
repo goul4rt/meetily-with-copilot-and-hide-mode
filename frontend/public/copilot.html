@@ -27,6 +27,18 @@
   <main id="content">
     <section>
       <div class="row">
+        <h2>Entrevista</h2>
+        <button id="ctxClear" type="button" class="ghost" hidden>Sair do modo entrevista</button>
+      </div>
+      <p id="ctxStatus" class="hint">Conversa comum. Para ter apoio numa entrevista, busque a vaga abaixo antes de gravar.</p>
+      <div id="ctxPicker">
+        <input id="ctxQuery" type="text" spellcheck="false" autocomplete="off" placeholder="Empresa ou cargo da vaga">
+        <div id="ctxList" class="list"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="row">
         <h2>Dicas ao vivo</h2>
         <button id="tipsNow" type="button" class="ghost">Atualizar agora</button>
       </div>
@@ -52,7 +64,7 @@
         <h2>Nota final</h2>
         <button id="note" type="button" class="ghost">Gerar agora</button>
       </div>
-      <p id="noteStatus" class="hint">Gerada ao parar a gravação e salva como Markdown.</p>
+      <p id="noteStatus" class="hint">Gerada ao parar a gravação e salva como Markdown. No modo entrevista, vira uma análise salva na pasta da vaga.</p>
     </section>
 
     <section>
@@ -64,6 +76,8 @@
         <label>Modelo forte (nota final)<input id="strong_model" type="text" spellcheck="false"></label>
         <label>Intervalo das dicas, em segundos<input id="interval_secs" type="number" min="12" step="1"></label>
         <label>Pasta das notas (em branco = Documentos/Meetily Notas)<input id="notes_dir" type="text" spellcheck="false"></label>
+        <label>Pasta das vagas (uma pasta por vaga; em branco = sem modo entrevista)<input id="context_root" type="text" spellcheck="false"></label>
+        <label>Como eu quero as anotações (opcional)<textarea id="note_style" rows="2" placeholder="Ex.: só tópicos de uma linha; sempre liste quem falou o quê"></textarea></label>
         <label class="check"><input id="loop_enabled" type="checkbox"> Dicas automáticas durante a gravação</label>
         <label class="check"><input id="auto_note" type="checkbox"> Gerar a nota final ao parar a gravação</label>
         <label class="check"><input id="protect_main_window" type="checkbox"> Tirar também a janela principal da captura</label>

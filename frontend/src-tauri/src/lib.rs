@@ -964,6 +964,8 @@ pub fn run() {
             copilot::copilot_ask,
             copilot::copilot_final_note,
             copilot::copilot_set_main_protection,
+            copilot::copilot_list_contexts,
+            copilot::copilot_set_context,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

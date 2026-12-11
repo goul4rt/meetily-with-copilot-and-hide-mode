@@ -9,6 +9,7 @@
 //! registra o módulo, o plugin de atalho e os comandos em `lib.rs`. A extensão apenas
 //! lê o evento `transcript-update`; não mexe na captura nem no STT.
 
+pub mod briefing;
 pub mod segments;
 pub mod speaker;
 
@@ -32,25 +33,44 @@ e (eles) marca os outros participantes, vindos do áudio da chamada. A marca é 
 e pode faltar; sem marca, deduza pelo contexto. A transcrição vem de reconhecimento de fala e pode ter \
 erros; não invente fatos nem nomes.";
 
-const TIPS_SYSTEM: &str = "Você é o copiloto de uma reunião ao vivo e fala só com o dono da gravação. \
-Responda em português do Brasil, em texto simples, curto e direto. Use exatamente este formato:\n\
-DICAS\n- até 3 dicas práticas para o que está sendo discutido agora\n\
-PERGUNTAS EM ABERTO\n- perguntas feitas na reunião que ainda não foram respondidas\n\
-RESPOSTAS SUGERIDAS\n- se (eles) acabaram de fazer uma pergunta, sugira o que o dono da gravação pode responder; senão escreva \"nada agora\"\n\
-===RESUMO===\n\
-resumo acumulado da reunião até aqui, em no máximo 120 palavras, incorporando o resumo anterior.";
+/// Reforço de idioma no fim do pedido: no modo entrevista o material vem em outro idioma
+/// e o modelo rápido tende a segui-lo em vez de seguir a conversa.
+const LANGUAGE_NOTE: &str = "Idioma: veja em que idioma (eles) falam neste trecho. Tudo o que vier depois \
+de cada rótulo, inclusive os tópicos de fatos, sai nesse idioma, mesmo que o material esteja em outro.";
 
-const ASK_SYSTEM: &str = "Você é o copiloto de uma reunião ao vivo e fala só com o dono da gravação. \
-Responda em português do Brasil, de forma direta e curta, pronta para ser dita em voz alta. \
-Se não houver pergunta explícita, responda à última pergunta que (eles) fizeram na transcrição; \
-se não houver marca, à última pergunta feita.";
+/// O que o LLM vai escrever. Os textos ficam em `prompts/`, um arquivo por papel e modo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Role {
+    Tips,
+    Ask,
+    Note,
+}
 
-const NOTE_SYSTEM: &str = "Você escreve a nota final de uma reunião a partir da transcrição. \
-Responda em português do Brasil, em Markdown, usando exatamente estas seções:\n\
-## Resumo\n## Decisões\n## Action items\n## Perguntas sem resposta\n\
-Em Action items use uma lista de tarefas (- [ ] tarefa — responsável, prazo se houver). \
-Se uma seção não tiver conteúdo, escreva \"Nada registrado\". \
-Nos action items do dono da gravação, use \"eu\" como responsável.";
+/// Prompt de sistema: o papel no modo da sessão (conversa comum, ou entrevista quando há
+/// material de vaga), a leitura das marcas de quem falou, as preferências de estilo do
+/// dono da gravação (só nas anotações) e, por último, o material.
+fn system_prompt(role: Role, briefing: Option<&briefing::Briefing>, note_style: &str) -> String {
+    let base = match (role, briefing.is_some()) {
+        (Role::Tips, false) => include_str!("prompts/dicas.md"),
+        (Role::Ask, false) => include_str!("prompts/pergunta.md"),
+        (Role::Note, false) => include_str!("prompts/nota.md"),
+        (Role::Tips, true) => include_str!("prompts/dicas_entrevista.md"),
+        (Role::Ask, true) => include_str!("prompts/pergunta_entrevista.md"),
+        (Role::Note, true) => include_str!("prompts/nota_entrevista.md"),
+    };
+    let mut prompt = format!("{}\n\n{}", base.trim(), SPEAKER_NOTE);
+    if role == Role::Note && !note_style.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\nPreferências do dono da gravação para estas anotações (valem sobre o estilo acima):\n{}",
+            note_style.trim()
+        ));
+    }
+    if let Some(briefing) = briefing {
+        prompt.push_str("\n\n");
+        prompt.push_str(&briefing.text);
+    }
+    prompt
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -73,6 +93,10 @@ pub struct CopilotConfig {
     pub panel_shortcut: String,
     /// "Modo oculto" também na janela principal (best-effort, ver guia).
     pub protect_main_window: bool,
+    /// Repositório de candidaturas (uma pasta por vaga). Vazio = sem modo entrevista.
+    pub context_root: String,
+    /// Instruções livres de estilo para as anotações.
+    pub note_style: String,
 }
 
 impl Default for CopilotConfig {
@@ -90,6 +114,8 @@ impl Default for CopilotConfig {
             ask_shortcut: "Control+Alt+Space".into(),
             panel_shortcut: "Control+Alt+H".into(),
             protect_main_window: false,
+            context_root: String::new(),
+            note_style: String::new(),
         }
     }
 }
@@ -112,11 +138,33 @@ struct Session {
 
 static CONFIG: Lazy<Mutex<CopilotConfig>> = Lazy::new(|| Mutex::new(CopilotConfig::default()));
 static SESSION: Lazy<Mutex<Session>> = Lazy::new(|| Mutex::new(Session::default()));
+/// Material da vaga escolhida no painel. Fica fora da sessão porque é escolhido antes de
+/// gravar e vale até ser trocado ou limpo.
+static CONTEXT: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::new(None));
 static LOOP_BUSY: AtomicBool = AtomicBool::new(false);
 static NOTE_BUSY: AtomicBool = AtomicBool::new(false);
 
 fn cfg() -> CopilotConfig {
     CONFIG.lock().unwrap().clone()
+}
+
+fn job_context() -> Option<briefing::Briefing> {
+    CONTEXT.lock().unwrap().clone()
+}
+
+/// Caminho digitado na configuração, aceitando `~/`.
+fn expand_path(app: &AppHandle, configured: &str) -> Result<PathBuf, String> {
+    match configured.trim().strip_prefix("~/") {
+        Some(rest) => app.path().home_dir().map(|d| d.join(rest)).map_err(|e| e.to_string()),
+        None => Ok(PathBuf::from(configured.trim())),
+    }
+}
+
+fn context_root(app: &AppHandle, config: &CopilotConfig) -> Result<PathBuf, String> {
+    if config.context_root.trim().is_empty() {
+        return Err("Defina a pasta das vagas na Configuração.".into());
+    }
+    expand_path(app, &config.context_root)
 }
 
 fn config_path(app: &AppHandle) -> Option<PathBuf> {
@@ -212,7 +260,7 @@ where
         "stream": true,
         "max_tokens": max_tokens,
         "messages": [
-            {"role": "system", "content": format!("{}\n\n{}", system, SPEAKER_NOTE)},
+            {"role": "system", "content": system},
             {"role": "user", "content": user}
         ]
     }));
@@ -284,13 +332,19 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
         return Err(error);
     }
 
-    let user = format!(
-        "Resumo da reunião até aqui:\n{}\n\nTrecho recente da transcrição:\n{}",
-        if summary.is_empty() { "(início da reunião)" } else { summary.as_str() },
+    let briefing = job_context();
+    let mut user = format!(
+        "Resumo da conversa até aqui:\n{}\n\nTrecho recente da transcrição:\n{}",
+        if summary.is_empty() { "(início da conversa)" } else { summary.as_str() },
         window
     );
+    if briefing.is_some() {
+        user.push_str("\n\n");
+        user.push_str(LANGUAGE_NOTE);
+    }
+    let system = system_prompt(Role::Tips, briefing.as_ref(), "");
     let emitter = app.clone();
-    let result = chat_stream(&config, &config.fast_model, TIPS_SYSTEM, &user, 700, move |full| {
+    let result = chat_stream(&config, &config.fast_model, &system, &user, 800, move |full| {
         let _ = emitter.emit_to(
             PANEL,
             "copilot-tips",
@@ -369,14 +423,7 @@ fn notes_dir(app: &AppHandle, config: &CopilotConfig) -> Result<PathBuf, String>
             .map(|d| d.join("Meetily Notas"))
             .map_err(|e| e.to_string());
     }
-    if let Some(rest) = configured.strip_prefix("~/") {
-        return app
-            .path()
-            .home_dir()
-            .map(|d| d.join(rest))
-            .map_err(|e| e.to_string());
-    }
-    Ok(PathBuf::from(configured))
+    expand_path(app, configured)
 }
 
 fn slug(name: &str) -> String {
@@ -392,8 +439,48 @@ fn slug(name: &str) -> String {
     if joined.is_empty() { "reuniao".into() } else { joined.chars().take(60).collect() }
 }
 
+/// Arquivos da nota final: (caminho, conteúdo). O primeiro é o que o painel mostra.
+///
+/// Conversa comum: um Markdown na pasta das notas, com a transcrição no fim.
+/// Entrevista: a análise e a transcrição ficam na pasta da vaga, em arquivos separados,
+/// nos nomes que o fluxo de candidaturas já usa.
+fn note_files(
+    briefing: Option<&briefing::Briefing>,
+    notes_dir: &std::path::Path,
+    title: &str,
+    now: chrono::DateTime<chrono::Local>,
+    body: &str,
+    transcript: &str,
+) -> Vec<(PathBuf, String)> {
+    let stamp = now.format("%Y-%m-%d-%H%M");
+    let date = now.format("%d/%m/%Y %H:%M");
+    match briefing {
+        None => vec![(
+            notes_dir.join(format!("{}-{}.md", stamp, slug(title))),
+            format!("# {}\n\n{}\n\n{}\n\n## Transcrição\n\n{}\n", title, date, body.trim(), transcript),
+        )],
+        Some(briefing) => {
+            let transcript_name = format!("transcricao_entrevista_{stamp}.txt");
+            vec![
+                (
+                    briefing.dir.join(format!("entrevista_{stamp}.md")),
+                    format!(
+                        "# Entrevista: {}\n\n{} · transcrição em `{}`\n\n{}\n",
+                        briefing.folder,
+                        date,
+                        transcript_name,
+                        body.trim()
+                    ),
+                ),
+                (briefing.dir.join(transcript_name), format!("{transcript}\n")),
+            ]
+        }
+    }
+}
+
 async fn build_final_note(app: &AppHandle) -> Result<String, String> {
     let config = cfg();
+    let briefing = job_context();
     let (transcript, title) = {
         let session = SESSION.lock().unwrap();
         (format_segments(&session.segments), session.meeting_name.clone())
@@ -403,32 +490,29 @@ async fn build_final_note(app: &AppHandle) -> Result<String, String> {
     }
     let title = title
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Reunião".to_string());
+        .unwrap_or_else(|| "Conversa".to_string());
 
-    let user = format!(
-        "Reunião: {}\n\nTranscrição completa:\n{}",
-        title, transcript
-    );
+    let user = match &briefing {
+        Some(briefing) => format!("Entrevista da vaga: {}\n\nTranscrição completa:\n{}", briefing.folder, transcript),
+        None => format!("Conversa: {}\n\nTranscrição completa:\n{}", title, transcript),
+    };
+    let system = system_prompt(Role::Note, briefing.as_ref(), &config.note_style);
     let emitter = app.clone();
-    let body = chat_stream(&config, &config.strong_model, NOTE_SYSTEM, &user, 4000, move |full| {
+    let body = chat_stream(&config, &config.strong_model, &system, &user, 6000, move |full| {
         let _ = emitter.emit_to(PANEL, "copilot-note", json!({"text": full, "done": false}));
     })
     .await?;
 
     let dir = notes_dir(app, &config)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Não consegui criar {}: {}", dir.display(), e))?;
-    let now = chrono::Local::now();
-    let file = dir.join(format!("{}-{}.md", now.format("%Y-%m-%d-%H%M"), slug(&title)));
-    let markdown = format!(
-        "# {}\n\n- Data: {}\n- Modelo: {}\n\n{}\n\n## Transcrição\n\n{}\n",
-        title,
-        now.format("%d/%m/%Y %H:%M"),
-        config.strong_model,
-        body.trim(),
-        transcript
-    );
-    std::fs::write(&file, markdown).map_err(|e| format!("Não consegui salvar a nota: {}", e))?;
-    Ok(file.to_string_lossy().into_owned())
+    let files = note_files(briefing.as_ref(), &dir, &title, chrono::Local::now(), &body, &transcript);
+    for (path, content) in &files {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Não consegui criar {}: {}", parent.display(), e))?;
+        }
+        std::fs::write(path, content).map_err(|e| format!("Não consegui salvar {}: {}", path.display(), e))?;
+    }
+    Ok(files[0].0.to_string_lossy().into_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +693,14 @@ pub fn init(app: &AppHandle) {
             session.recording = true;
             session.last_call = Some(Instant::now());
         }
+        // O prep pode ter sido editado depois de escolhida a vaga: lê de novo.
+        if let Some(current) = job_context() {
+            if let Ok(root) = context_root(&handle, &cfg()) {
+                if let Ok(fresh) = briefing::load(&root, &current.folder) {
+                    *CONTEXT.lock().unwrap() = Some(fresh);
+                }
+            }
+        }
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
             let _ = show_panel(&handle).await;
@@ -677,8 +769,22 @@ async fn on_recording_stopped(app: AppHandle, payload: &str) -> Option<Result<St
 /// Ensaio de ponta a ponta sem microfone, só em build de dev: `MEETILY_COPILOT_SELFTEST=1`.
 /// Injeta uma transcrição sintética e roda dicas, pergunta e nota final contra o LLM
 /// configurado, pelo mesmo caminho da gravação real. O log traz só tamanhos e tempos.
+///
+/// Com `MEETILY_COPILOT_SELFTEST_CONTEXT=<pasta da vaga>` o ensaio é de entrevista, com o
+/// material daquela pasta; `MEETILY_COPILOT_SELFTEST_ROOT` troca a raiz das vagas (use uma
+/// cópia, porque a análise e a transcrição do ensaio são gravadas na pasta).
 #[cfg(debug_assertions)]
 async fn selftest(app: AppHandle) {
+    const INTERVIEW: [&str; 8] = [
+        "(eles) Hi, thanks for joining. I'm Maria from the talent team, and with me is Javier, our tech lead.",
+        "(eu) Hi Maria, hi Javier. Thanks for having me.",
+        "(eles) To start, can you give us a quick overview of what you are doing right now?",
+        "(eu) Sure. I'm a senior software engineer, and in the last months I work with AI agents.",
+        "(eles) You mention RAG in your CV. How do you evaluate if your retrieval is actually working?",
+        "(eu) We have a set of cases, like a golden set, and we run the agent against it on every change.",
+        "(eles) OK. And what chunking strategy did you use for the documents?",
+        "(eles) Fixed size, semantic, something else?",
+    ];
     const LINES: [&str; 8] = [
         "(eles) Bom dia, pessoal. Vamos fechar o cronograma da migração do banco de dados.",
         "(eu) A ideia é migrar a base de clientes no sábado, dia vinte, de madrugada.",
@@ -689,12 +795,33 @@ async fn selftest(app: AppHandle) {
         "(eu) Aviso sim.",
         "(eles) E quem fica de plantão se precisar de rollback?",
     ];
+    let folder = std::env::var("MEETILY_COPILOT_SELFTEST_CONTEXT").ok();
+    if let Some(folder) = &folder {
+        let root = match std::env::var("MEETILY_COPILOT_SELFTEST_ROOT") {
+            Ok(root) => Ok(PathBuf::from(root)),
+            Err(_) => context_root(&app, &cfg()),
+        };
+        match root.and_then(|root| briefing::load(&root, folder)) {
+            Ok(loaded) => {
+                log::info!(
+                    "Copiloto[ensaio]: material da vaga com {} caracteres de {} fontes",
+                    loaded.text.chars().count(), loaded.files.len()
+                );
+                *CONTEXT.lock().unwrap() = Some(loaded);
+            }
+            Err(error) => {
+                log::warn!("Copiloto[ensaio]: material da vaga FALHOU: {}", error);
+                return;
+            }
+        }
+    }
+    let lines = if folder.is_some() { INTERVIEW } else { LINES };
     let _ = show_panel(&app).await;
     {
         let mut session = SESSION.lock().unwrap();
         *session = Session::default();
         session.recording = true;
-        session.segments = LINES
+        session.segments = lines
             .iter()
             .enumerate()
             .map(|(i, text)| (format!("10:00:{:02}", i * 7), text.to_string()))
@@ -788,8 +915,48 @@ pub async fn copilot_get_state(app: AppHandle) -> Result<serde_json::Value, Stri
         "tips": session.tips,
         "answer": session.answer,
         "note_path": session.note_path,
+        "context": context_state(),
         "protection": protection(&app),
     }))
+}
+
+/// O que o painel mostra sobre a vaga escolhida (sem o texto do material).
+fn context_state() -> serde_json::Value {
+    match job_context() {
+        Some(briefing) => json!({
+            "folder": briefing.folder,
+            "files": briefing.files,
+            "chars": briefing.text.chars().count(),
+        }),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// Pastas de vaga que batem com a busca, da mais recente para a mais antiga.
+#[tauri::command]
+pub async fn copilot_list_contexts(app: AppHandle, query: String) -> Result<Vec<String>, String> {
+    let root = context_root(&app, &cfg())?;
+    if !root.is_dir() {
+        return Err(format!("Não achei a pasta das vagas em {}.", root.display()));
+    }
+    let folders = briefing::list(&root, &query, 8);
+    log::debug!("Copiloto: painel listou {} vagas", folders.len());
+    Ok(folders)
+}
+
+/// Entra no modo entrevista com o material da vaga `folder`; `None` volta à conversa comum.
+#[tauri::command]
+pub async fn copilot_set_context(
+    app: AppHandle,
+    folder: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let next = match folder {
+        Some(folder) => Some(briefing::load(&context_root(&app, &cfg())?, &folder)?),
+        None => None,
+    };
+    log::info!("Copiloto: modo {}", if next.is_some() { "entrevista" } else { "conversa" });
+    *CONTEXT.lock().unwrap() = next;
+    Ok(context_state())
 }
 
 #[tauri::command]
@@ -837,8 +1004,9 @@ pub async fn copilot_ask(
     }
 
     let mut user = String::new();
+    let briefing = job_context();
     if !summary.is_empty() {
-        user.push_str(&format!("Resumo da reunião até aqui:\n{}\n\n", summary));
+        user.push_str(&format!("Resumo da conversa até aqui:\n{}\n\n", summary));
     }
     if !window.trim().is_empty() {
         user.push_str(&format!("Trecho recente da transcrição:\n{}\n\n", window));
@@ -847,14 +1015,18 @@ pub async fn copilot_ask(
         user.push_str(&format!("Contexto extra que eu escolhi:\n{}\n\n", context.trim()));
     }
     if question.trim().is_empty() {
-        user.push_str("Me ajude agora: responda à última pergunta feita na reunião.");
+        user.push_str("Me ajude agora: responda à última pergunta feita na conversa.");
+        if briefing.is_some() {
+            user.push_str("\n\nIdioma: responda no idioma que (eles) estão falando neste trecho.");
+        }
     } else {
         user.push_str(&format!("Minha pergunta: {}", question.trim()));
     }
 
     let _ = app.emit_to(PANEL, "copilot-answer", json!({"text": "", "done": false}));
     let emitter = app.clone();
-    let result = chat_stream(&config, &config.fast_model, ASK_SYSTEM, &user, 900, move |full| {
+    let system = system_prompt(Role::Ask, briefing.as_ref(), "");
+    let result = chat_stream(&config, &config.fast_model, &system, &user, 900, move |full| {
         let _ = emitter.emit_to(PANEL, "copilot-answer", json!({"text": full, "done": false}));
     })
     .await;
@@ -872,7 +1044,7 @@ pub async fn copilot_ask(
     }
 }
 
-/// Nota final em Markdown (resumo, decisões, action items, perguntas sem resposta).
+/// Nota final em Markdown: anotações da conversa ou, no modo entrevista, a análise.
 #[tauri::command]
 pub async fn copilot_final_note(app: AppHandle) -> Result<String, String> {
     if NOTE_BUSY.swap(true, Ordering::SeqCst) {
@@ -968,6 +1140,83 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("401"), "{error}");
         assert!(error.contains("chave inválida"), "{error}");
+    }
+
+    fn job_briefing(dir: &std::path::Path) -> briefing::Briefing {
+        briefing::Briefing {
+            folder: "2026-12-11-acme-ai-engineer".into(),
+            dir: dir.to_path_buf(),
+            files: vec!["job_description.md".into()],
+            text: "# Material\n\n## Vaga\nProcuramos pessoa com RAG.".into(),
+        }
+    }
+
+    #[test]
+    fn conversa_comum_nao_recebe_instrucao_de_entrevista_nem_material() {
+        for role in [Role::Tips, Role::Ask, Role::Note] {
+            let prompt = system_prompt(role, None, "");
+            assert!(!prompt.contains("entrevista de emprego"), "{role:?}");
+            assert!(!prompt.contains("# Material"), "{role:?}");
+            assert!(prompt.contains(SPEAKER_NOTE), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn entrevista_recebe_o_material_da_vaga_em_todos_os_papeis() {
+        let briefing = job_briefing(std::path::Path::new("/vagas/acme"));
+        for role in [Role::Tips, Role::Ask, Role::Note] {
+            let prompt = system_prompt(role, Some(&briefing), "");
+            assert!(prompt.contains("entrevista de emprego"), "{role:?}");
+            assert!(prompt.ends_with("Procuramos pessoa com RAG."), "{role:?}");
+        }
+        // O loop de dicas depende do marcador para separar o resumo rolante.
+        for briefing in [None, Some(&briefing)] {
+            assert!(system_prompt(Role::Tips, briefing, "").contains(SUMMARY_MARK));
+        }
+    }
+
+    #[test]
+    fn estilo_pedido_pelo_dono_entra_so_nas_anotacoes() {
+        let style = "Escreva em tópicos de uma linha.";
+        assert!(system_prompt(Role::Note, None, style).contains(style));
+        assert!(!system_prompt(Role::Tips, None, style).contains(style));
+        assert!(!system_prompt(Role::Ask, None, style).contains(style));
+    }
+
+    #[test]
+    fn nota_de_conversa_vai_para_a_pasta_das_notas_com_a_transcricao() {
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 12, 11, 16, 5, 0).unwrap();
+        let files = note_files(None, std::path::Path::new("/notas"), "Papo com a Marina", now, "Falamos do prazo.\n", "[16:00] oi");
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, PathBuf::from("/notas/2026-12-11-1605-papo-com-a-marina.md"));
+        assert_eq!(
+            files[0].1,
+            "# Papo com a Marina\n\n11/12/2026 16:05\n\nFalamos do prazo.\n\n## Transcrição\n\n[16:00] oi\n"
+        );
+    }
+
+    #[test]
+    fn analise_de_entrevista_e_transcricao_vao_para_a_pasta_da_vaga() {
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 12, 11, 16, 5, 0).unwrap();
+        let briefing = job_briefing(std::path::Path::new("/vagas/2026-12-11-acme-ai-engineer"));
+        let files = note_files(Some(&briefing), std::path::Path::new("/notas"), "Meeting 1", now, "## Como foi\nBem.", "[16:00] (eles) hi");
+
+        assert_eq!(
+            files.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(),
+            vec![
+                PathBuf::from("/vagas/2026-12-11-acme-ai-engineer/entrevista_2026-12-11-1605.md"),
+                PathBuf::from("/vagas/2026-12-11-acme-ai-engineer/transcricao_entrevista_2026-12-11-1605.txt"),
+            ]
+        );
+        assert_eq!(
+            files[0].1,
+            "# Entrevista: 2026-12-11-acme-ai-engineer\n\n11/12/2026 16:05 · transcrição em \
+             `transcricao_entrevista_2026-12-11-1605.txt`\n\n## Como foi\nBem.\n"
+        );
+        assert_eq!(files[1].1, "[16:00] (eles) hi\n");
     }
 
     #[test]
