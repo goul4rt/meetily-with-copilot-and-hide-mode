@@ -102,3 +102,10 @@ main.masked { filter: blur(14px); pointer-events: none; user-select: none; }
 /* Lista de vagas: botões inline, porque menu nativo sairia da janela protegida. */
 .list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 190px; overflow-y: auto; color: var(--muted); font-size: 12px; }
 .list .item { text-align: left; overflow-wrap: anywhere; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.chip { margin: 0; padding: 2px 10px; font-size: 12px; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
+.chip.on { color: var(--accent); border-color: var(--accent); }
+.meter { flex: 1; height: 4px; margin: 0 8px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width 0.12s; }
+details > summary { cursor: pointer; }

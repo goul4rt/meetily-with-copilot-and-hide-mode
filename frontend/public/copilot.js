@@ -10,7 +10,7 @@
   const { listen } = tauri.event;
 
   const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir', 'context_root', 'note_style'];
-  const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window'];
+  const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window', 'learn_style'];
   let config = {};
   let revealed = false; // o usuário escolheu ver mesmo sem a proteção confirmada
 
@@ -99,10 +99,57 @@
     }
   }
 
+  // ---- Preparar a sessão ----
+  let prep = { kind: 'conversa', context: '', playbook: '' };
+  let kinds = [];
+
+  function prepHint(text, isError) {
+    $('prepStatus').className = isError ? 'hint error' : 'hint';
+    $('prepStatus').textContent = text;
+  }
+
+  function renderKinds() {
+    $('kinds').replaceChildren(...kinds.map((kind) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip' + (prep.kind === kind.id || (!prep.kind && kind.id === 'conversa') ? ' on' : '');
+      button.textContent = kind.label;
+      button.addEventListener('click', () => { prep.kind = kind.id; renderKinds(); savePrep(); });
+      return button;
+    }));
+  }
+
+  function showPrepState(stale) {
+    if (!prep.context.trim() && !prep.playbook.trim()) {
+      prepHint('Opcional. Com contexto, o copiloto escreve o próprio roteiro e segue ele durante a conversa.');
+    } else if (stale) {
+      prepHint('O roteiro ainda não reflete este contexto. Ele é preparado sozinho ao começar a gravar, ou agora em "Preparar roteiro".');
+    } else {
+      prepHint('Roteiro pronto: o copiloto vai seguir ele nesta conversa.');
+    }
+  }
+
+  let prepTimer = 0;
+  function savePrep() {
+    clearTimeout(prepTimer);
+    prepTimer = setTimeout(() => {
+      invoke('copilot_set_prep', { kind: prep.kind || 'conversa', context: $('prepContext').value })
+        .then((result) => { prep = result.prep; showPrepState(result.prep_stale); })
+        .catch((error) => prepHint(String(error), true));
+    }, 500);
+  }
+
   async function refresh() {
     const state = await invoke('copilot_get_state');
     config = state.config;
     fillConfig();
+    kinds = state.kinds || [];
+    prep = state.prep || prep;
+    $('prepContext').value = prep.context || '';
+    $('playbook').value = prep.playbook || '';
+    $('myStyle').value = state.my_style || '';
+    renderKinds();
+    showPrepState(state.prep_stale);
     setContext(state.context);
     if (!state.context && config.context_root) listContexts();
     setRecording(state.recording);
@@ -127,6 +174,106 @@
     else if (payload.path) status.textContent = 'Salva em ' + payload.path;
     else status.textContent = 'Gerando a nota final… ' + (payload.text ? payload.text.length + ' caracteres' : '');
     if (payload.done) $('note').disabled = false;
+  });
+
+  $('prepContext').addEventListener('input', savePrep);
+  $('prepClear').addEventListener('click', () => {
+    invoke('copilot_clear_prep').then(() => {
+      prep = { kind: 'conversa', context: '', playbook: '' };
+      $('prepContext').value = '';
+      $('playbook').value = '';
+      renderKinds();
+      showPrepState(false);
+    }).catch((error) => prepHint(String(error), true));
+  });
+  $('prepare').addEventListener('click', async () => {
+    $('prepare').disabled = true;
+    clearTimeout(prepTimer);
+    try {
+      await invoke('copilot_set_prep', { kind: prep.kind || 'conversa', context: $('prepContext').value });
+      await invoke('copilot_prepare');
+    } catch (error) {
+      prepHint(String(error), true);
+    } finally {
+      $('prepare').disabled = false;
+    }
+  });
+  listen('copilot-prep', (event) => {
+    const p = event.payload;
+    if (p.error) { prepHint(p.error, true); return; }
+    $('playbookBox').open = true;
+    $('playbook').value = p.text || '';
+    if (p.done) { prep.playbook = p.text; showPrepState(false); } else prepHint('Preparando o roteiro…');
+  });
+  $('savePlaybook').addEventListener('click', () => {
+    invoke('copilot_set_playbook', { playbook: $('playbook').value })
+      .then(() => { prep.playbook = $('playbook').value; showPrepState(false); })
+      .catch((error) => prepHint(String(error), true));
+  });
+
+  // Ditado: grava o microfone e transcreve no motor local do app.
+  let dictating = false;
+  $('dictate').addEventListener('click', async () => {
+    const button = $('dictate');
+    if (!dictating) {
+      try {
+        await invoke('copilot_dictate_start');
+        dictating = true;
+        button.textContent = 'Parar e transcrever';
+        $('meter').hidden = false;
+        prepHint('Ouvindo… fale o contexto e clique para parar.');
+      } catch (error) {
+        prepHint(String(error), true);
+      }
+      return;
+    }
+    dictating = false;
+    button.disabled = true;
+    button.textContent = 'Transcrevendo…';
+    $('meter').hidden = true;
+    try {
+      const text = await invoke('copilot_dictate_stop');
+      const area = $('prepContext');
+      area.value = (area.value.trim() ? area.value.trim() + '\n' : '') + text;
+      savePrep();
+      prepHint('Ditado transcrito. Confira o texto acima.');
+    } catch (error) {
+      prepHint(String(error), true);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Ditar';
+    }
+  });
+  listen('copilot-voice', (event) => {
+    const level = Math.min(1, (event.payload.level || 0) * 8);
+    $('meter').firstElementChild.style.width = Math.round(level * 100) + '%';
+  });
+
+  // ---- Meu jeito de responder ----
+  function styleHint(text, isError) {
+    $('styleStatus').className = isError ? 'hint error' : 'hint';
+    $('styleStatus').textContent = text;
+  }
+  $('learnStyle').addEventListener('click', async () => {
+    $('learnStyle').disabled = true;
+    styleHint('Lendo suas falas nas conversas salvas…');
+    try {
+      const result = await invoke('copilot_learn_style');
+      $('myStyle').value = result.text;
+      styleHint('Atualizado com ' + result.lines + ' falas suas de ' + result.sources + ' conversas.');
+    } catch (error) {
+      styleHint(String(error), true);
+    } finally {
+      $('learnStyle').disabled = false;
+    }
+  });
+  $('saveStyle').addEventListener('click', () => {
+    invoke('copilot_save_style', { text: $('myStyle').value })
+      .then(() => styleHint('Salvo.'))
+      .catch((error) => styleHint(String(error), true));
+  });
+  listen('copilot-style', (event) => {
+    if (document.activeElement !== $('myStyle')) $('myStyle').value = event.payload.text;
   });
 
   let listTimer = 0;

@@ -28,7 +28,39 @@
   <main id="content">
     <section>
       <div class="row">
-        <h2>Entrevista</h2>
+        <h2>Preparar a sessão</h2>
+        <button id="prepClear" type="button" class="ghost">Limpar</button>
+      </div>
+      <div id="kinds" class="chips"></div>
+      <textarea id="prepContext" rows="4" placeholder="Com quem vou falar, sobre o quê, o que eu quero sair dessa conversa, fatos e números que posso usar…"></textarea>
+      <div class="row">
+        <button id="dictate" type="button" class="ghost">Ditar</button>
+        <span id="meter" class="meter" hidden><i></i></span>
+        <button id="prepare" type="button">Preparar roteiro</button>
+      </div>
+      <p id="prepStatus" class="hint">Opcional. Com contexto, o copiloto escreve o próprio roteiro e segue ele durante a conversa.</p>
+      <details id="playbookBox">
+        <summary>Roteiro do copiloto</summary>
+        <textarea id="playbook" rows="12" spellcheck="false"></textarea>
+        <div class="row"><span class="hint">Pode editar: o que estiver aqui é o que ele segue.</span><button id="savePlaybook" type="button" class="ghost">Salvar ajustes</button></div>
+      </details>
+    </section>
+
+    <section>
+      <details id="styleBox">
+        <summary>Meu jeito de responder</summary>
+        <textarea id="myStyle" rows="8" placeholder="Ex.: respondo direto, começo pelo resultado, frases curtas, cito número quando tenho…"></textarea>
+        <div class="row">
+          <button id="learnStyle" type="button" class="ghost">Aprender com minhas conversas</button>
+          <button id="saveStyle" type="button" class="ghost">Salvar</button>
+        </div>
+        <p id="styleStatus" class="hint">As respostas sugeridas seguem este perfil. Ele é atualizado ao fim de cada conversa gravada (dá para desligar na Configuração).</p>
+      </details>
+    </section>
+
+    <section>
+      <div class="row">
+        <h2>Vaga (entrevista)</h2>
         <button id="ctxClear" type="button" class="ghost" hidden>Sair do modo entrevista</button>
       </div>
       <p id="ctxStatus" class="hint">Conversa comum. Para ter apoio numa entrevista, busque a vaga abaixo antes de gravar.</p>
@@ -81,6 +113,7 @@
         <label>Como eu quero as anotações (opcional)<textarea id="note_style" rows="2" placeholder="Ex.: só tópicos de uma linha; sempre liste quem falou o quê"></textarea></label>
         <label class="check"><input id="loop_enabled" type="checkbox"> Dicas automáticas durante a gravação</label>
         <label class="check"><input id="auto_note" type="checkbox"> Gerar a nota final ao parar a gravação</label>
+        <label class="check"><input id="learn_style" type="checkbox"> Atualizar "meu jeito de responder" ao fim de cada conversa</label>
         <label class="check"><input id="protect_main_window" type="checkbox"> Tirar também a janela principal da captura</label>
         <p id="mainProt" class="hint"></p>
         <div class="row">

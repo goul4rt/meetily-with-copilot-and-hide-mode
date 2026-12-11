@@ -968,6 +968,14 @@ pub fn run() {
             copilot::copilot_set_context,
             copilot::copilot_show_notch,
             copilot::copilot_notch_layout,
+            copilot::copilot_set_prep,
+            copilot::copilot_set_playbook,
+            copilot::copilot_prepare,
+            copilot::copilot_clear_prep,
+            copilot::copilot_dictate_start,
+            copilot::copilot_dictate_stop,
+            copilot::copilot_learn_style,
+            copilot::copilot_save_style,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

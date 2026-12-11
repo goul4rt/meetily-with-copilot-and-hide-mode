@@ -83,8 +83,9 @@
 
   function renderHeader() {
     $('dot').className = state.recording ? 'live' : '';
-    $('mode').textContent = state.context ? 'Entrevista' : 'Conversa';
-    $('mode').className = state.context ? 'interview' : '';
+    const mode = state.mode || (state.context ? 'Entrevista' : 'Conversa');
+    $('mode').textContent = mode;
+    $('mode').className = mode !== 'Conversa' ? 'interview' : '';
     $('thinking').hidden = !(state.tipsBusy || state.answerBusy);
     const headline = $('headline');
     headline.replaceChildren();
@@ -181,6 +182,14 @@
 
   listen('copilot-protection', (event) => { setProtection(event.payload); layout(); });
   listen('copilot-context', (event) => { state.context = event.payload; layout(); });
+  listen('copilot-mode', (event) => { state.mode = event.payload.label; layout(); });
+  listen('copilot-prep', (event) => {
+    const p = event.payload;
+    if (p.error) setStatus('Roteiro: ' + p.error, 15000);
+    else if (p.done) setStatus('Roteiro pronto', 5000);
+    else setStatus('Preparando o roteiro…', 0);
+    layout();
+  });
   listen('copilot-session', (event) => {
     state.recording = !!event.payload.recording;
     if (state.recording) {
@@ -252,6 +261,7 @@
   invoke('copilot_get_state').then((s) => {
     state.recording = s.recording;
     state.context = s.context;
+    state.mode = s.mode;
     state.top = s.notch_top || 0;
     if (s.tips && !nothing(s.tips)) state.tips = s.tips;
     setProtection(s.protection);

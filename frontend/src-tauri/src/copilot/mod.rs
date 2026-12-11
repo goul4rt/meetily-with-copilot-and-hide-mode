@@ -10,8 +10,11 @@
 //! lê o evento `transcript-update`; não mexe na captura nem no STT.
 
 pub mod briefing;
+pub mod prep;
 pub mod segments;
 pub mod speaker;
+pub mod style;
+pub mod voice;
 
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -50,17 +53,29 @@ enum Role {
     Note,
 }
 
-/// Prompt de sistema: o papel no modo da sessão (conversa comum, ou entrevista quando há
-/// material de vaga), a leitura das marcas de quem falou, as preferências de estilo do
-/// dono da gravação (só nas anotações) e, por último, o material.
-fn system_prompt(role: Role, briefing: Option<&briefing::Briefing>, note_style: &str) -> String {
-    let base = match (role, briefing.is_some()) {
-        (Role::Tips, false) => include_str!("prompts/dicas.md"),
-        (Role::Ask, false) => include_str!("prompts/pergunta.md"),
-        (Role::Note, false) => include_str!("prompts/nota.md"),
-        (Role::Tips, true) => include_str!("prompts/dicas_entrevista.md"),
-        (Role::Ask, true) => include_str!("prompts/pergunta_entrevista.md"),
-        (Role::Note, true) => include_str!("prompts/nota_entrevista.md"),
+/// Prompt de sistema. O modo vem do que foi preparado antes de gravar:
+/// vaga escolhida = entrevista; contexto ou roteiro = sessão preparada; nada = conversa.
+/// Depois do papel entram a leitura das marcas de quem falou, o estilo pedido para as
+/// anotações (só na nota), o meu jeito de responder (dicas e pergunta), a preparação da
+/// sessão e, por último, o material da vaga.
+fn system_prompt(
+    role: Role,
+    job: Option<&briefing::Briefing>,
+    prep: Option<&prep::Prep>,
+    my_style: &str,
+    note_style: &str,
+) -> String {
+    let prep = prep.filter(|prep| prep.active());
+    let base = match (role, job.is_some(), prep.is_some()) {
+        (Role::Tips, true, _) => include_str!("prompts/dicas_entrevista.md"),
+        (Role::Ask, true, _) => include_str!("prompts/pergunta_entrevista.md"),
+        (Role::Note, true, _) => include_str!("prompts/nota_entrevista.md"),
+        (Role::Tips, false, true) => include_str!("prompts/dicas_sessao.md"),
+        (Role::Ask, false, true) => include_str!("prompts/pergunta_sessao.md"),
+        (Role::Note, false, true) => include_str!("prompts/nota_sessao.md"),
+        (Role::Tips, false, false) => include_str!("prompts/dicas.md"),
+        (Role::Ask, false, false) => include_str!("prompts/pergunta.md"),
+        (Role::Note, false, false) => include_str!("prompts/nota.md"),
     };
     let mut prompt = format!("{}\n\n{}", base.trim(), SPEAKER_NOTE);
     if role == Role::Note && !note_style.trim().is_empty() {
@@ -69,11 +84,55 @@ fn system_prompt(role: Role, briefing: Option<&briefing::Briefing>, note_style: 
             note_style.trim()
         ));
     }
-    if let Some(briefing) = briefing {
+    if role != Role::Note && !my_style.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\n\n# Meu jeito de responder\nO que você sugerir para eu dizer tem de soar como eu, segundo este perfil:\n{}",
+            my_style.trim()
+        ));
+    }
+    if let Some(prep) = prep {
         prompt.push_str("\n\n");
-        prompt.push_str(&briefing.text);
+        prompt.push_str(&prep.render());
+    }
+    if let Some(job) = job {
+        prompt.push_str("\n\n");
+        prompt.push_str(&job.text);
     }
     prompt
+}
+
+/// Tudo o que foi preparado antes da conversa, lido de uma vez.
+struct Live {
+    job: Option<briefing::Briefing>,
+    prep: Option<prep::Prep>,
+    style: String,
+}
+
+impl Live {
+    fn now() -> Live {
+        Live {
+            job: job_context(),
+            prep: Some(PREP.lock().unwrap().clone()).filter(|prep| prep.active()),
+            style: MY_STYLE.lock().unwrap().clone(),
+        }
+    }
+
+    fn system(&self, role: Role, note_style: &str) -> String {
+        system_prompt(role, self.job.as_ref(), self.prep.as_ref(), &self.style, note_style)
+    }
+
+    /// Há material ou roteiro (em outro idioma, às vezes): vale reforçar o idioma.
+    fn guided(&self) -> bool {
+        self.job.is_some() || self.prep.is_some()
+    }
+
+    fn mode_label(&self) -> &'static str {
+        match (&self.job, &self.prep) {
+            (Some(_), _) => "Entrevista",
+            (None, Some(prep)) => prep::kind_label(&prep.kind),
+            (None, None) => "Conversa",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -101,6 +160,8 @@ pub struct CopilotConfig {
     pub context_root: String,
     /// Instruções livres de estilo para as anotações.
     pub note_style: String,
+    /// Atualizar o perfil "meu jeito de responder" ao fim de cada conversa.
+    pub learn_style: bool,
 }
 
 impl Default for CopilotConfig {
@@ -120,6 +181,7 @@ impl Default for CopilotConfig {
             protect_main_window: false,
             context_root: String::new(),
             note_style: String::new(),
+            learn_style: true,
         }
     }
 }
@@ -145,6 +207,12 @@ static SESSION: Lazy<Mutex<Session>> = Lazy::new(|| Mutex::new(Session::default(
 /// Material da vaga escolhida no painel. Fica fora da sessão porque é escolhido antes de
 /// gravar e vale até ser trocado ou limpo.
 static CONTEXT: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::new(None));
+/// Sessão preparada (tipo, contexto, roteiro); persiste em `copilot_session.json`.
+static PREP: Lazy<Mutex<prep::Prep>> = Lazy::new(|| Mutex::new(prep::Prep::default()));
+/// Perfil "meu jeito de responder"; persiste em `copilot_style.md`.
+static MY_STYLE: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
+static PREP_BUSY: AtomicBool = AtomicBool::new(false);
+static STYLE_BUSY: AtomicBool = AtomicBool::new(false);
 static LOOP_BUSY: AtomicBool = AtomicBool::new(false);
 static NOTE_BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -177,6 +245,14 @@ fn context_root(app: &AppHandle, config: &CopilotConfig) -> Result<PathBuf, Stri
         return Err("Defina a pasta das vagas na Configuração.".into());
     }
     expand_path(app, &config.context_root)
+}
+
+fn prep_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("copilot_session.json"))
+}
+
+fn style_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("copilot_style.md"))
 }
 
 fn config_path(app: &AppHandle) -> Option<PathBuf> {
@@ -344,17 +420,17 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
         return Err(error);
     }
 
-    let briefing = job_context();
+    let live = Live::now();
     let mut user = format!(
         "Resumo da conversa até aqui:\n{}\n\nTrecho recente da transcrição:\n{}",
         if summary.is_empty() { "(início da conversa)" } else { summary.as_str() },
         window
     );
-    if briefing.is_some() {
+    if live.guided() {
         user.push_str("\n\n");
         user.push_str(LANGUAGE_NOTE);
     }
-    let system = system_prompt(Role::Tips, briefing.as_ref(), "");
+    let system = live.system(Role::Tips, "");
     let emitter = app.clone();
     let result = chat_stream(&config, &config.fast_model, &system, &user, 800, move |full| {
         let _ = ui_emit(&emitter, "copilot-tips",
@@ -490,7 +566,8 @@ fn note_files(
 
 async fn build_final_note(app: &AppHandle) -> Result<String, String> {
     let config = cfg();
-    let briefing = job_context();
+    let live = Live::now();
+    let briefing = live.job.clone();
     let (transcript, title) = {
         let session = SESSION.lock().unwrap();
         (format_segments(&session.segments), session.meeting_name.clone())
@@ -506,7 +583,7 @@ async fn build_final_note(app: &AppHandle) -> Result<String, String> {
         Some(briefing) => format!("Entrevista da vaga: {}\n\nTranscrição completa:\n{}", briefing.folder, transcript),
         None => format!("Conversa: {}\n\nTranscrição completa:\n{}", title, transcript),
     };
-    let system = system_prompt(Role::Note, briefing.as_ref(), &config.note_style);
+    let system = live.system(Role::Note, &config.note_style);
     let emitter = app.clone();
     let body = chat_stream(&config, &config.strong_model, &system, &user, 6000, move |full| {
         let _ = ui_emit(&emitter, "copilot-note", json!({"text": full, "done": false}));
@@ -771,6 +848,12 @@ pub fn init(app: &AppHandle) {
         }
     }
     let config = cfg();
+    if let Some(path) = prep_path(app) {
+        *PREP.lock().unwrap() = prep::Prep::load(&path);
+    }
+    if let Some(path) = style_path(app) {
+        *MY_STYLE.lock().unwrap() = std::fs::read_to_string(path).unwrap_or_default();
+    }
 
     if config.protect_main_window {
         if let Some(main) = app.get_webview_window("main") {
@@ -815,10 +898,16 @@ pub fn init(app: &AppHandle) {
                 }
             }
         }
+        let folder = job_context().map(|job| job.folder);
+        let stale = PREP.lock().unwrap().stale(folder.as_deref());
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
             let _ = show_notch(&handle).await;
             let _ = ui_emit(&handle, "copilot-session", json!({"recording": true}));
+            if stale {
+                log::info!("Copiloto: roteiro desatualizado, preparando a sessão sozinho");
+                let _ = prepare_session(&handle).await;
+            }
         });
     });
 
@@ -878,7 +967,115 @@ async fn on_recording_stopped(app: AppHandle, payload: &str) -> Option<Result<St
     }
     // Folga para os últimos trechos transcritos chegarem antes da nota.
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    Some(copilot_final_note(app).await)
+    let note = copilot_final_note(app.clone()).await;
+    if cfg().learn_style {
+        let mine: Vec<String> = {
+            let session = SESSION.lock().unwrap();
+            session.segments.iter().flat_map(|(_, text)| style::my_lines(text)).collect()
+        };
+        if mine.len() >= MIN_LINES_TO_LEARN {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                match learn_style(&app, mine).await {
+                    Ok(_) => log::info!("Copiloto: perfil de respostas atualizado com esta conversa"),
+                    Err(error) => log::warn!("Copiloto: perfil de respostas não atualizado: {}", error),
+                }
+            });
+        }
+    }
+    Some(note)
+}
+
+/// Falas minhas mínimas para valer atualizar o perfil.
+const MIN_LINES_TO_LEARN: usize = 8;
+
+/// Planejador: lê o que eu contei (e a vaga, se houver) e escreve o roteiro da sessão.
+async fn prepare_session(app: &AppHandle) -> Result<String, String> {
+    if PREP_BUSY.swap(true, Ordering::SeqCst) {
+        return Err("O roteiro já está sendo preparado.".into());
+    }
+    let result = async {
+        let config = cfg();
+        let job = job_context();
+        let current = PREP.lock().unwrap().clone();
+        if current.context.trim().is_empty() && job.is_none() {
+            return Err("Conte o contexto (ou escolha uma vaga) antes de preparar.".to_string());
+        }
+        let mut system = include_str!("prompts/planejar.md").trim().to_string();
+        let my_style = MY_STYLE.lock().unwrap().clone();
+        if !my_style.trim().is_empty() {
+            system.push_str(&format!("\n\n# Perfil dele (como ele fala)\n{}", my_style.trim()));
+        }
+        if let Some(job) = &job {
+            system.push_str("\n\n");
+            system.push_str(&job.text);
+        }
+        let user = format!(
+            "Tipo de conversa: {}\n\nO que eu contei:\n{}",
+            prep::kind_label(&current.kind),
+            if current.context.trim().is_empty() { "(nada além do material)" } else { current.context.trim() }
+        );
+        let _ = ui_emit(app, "copilot-prep", json!({"text": "", "done": false}));
+        let emitter = app.clone();
+        let playbook = chat_stream(&config, &config.strong_model, &system, &user, 6000, move |full| {
+            let _ = ui_emit(&emitter, "copilot-prep", json!({"text": full, "done": false}));
+        })
+        .await?;
+        let saved = {
+            let mut prep = PREP.lock().unwrap();
+            prep.playbook = playbook.trim().to_string();
+            prep.playbook_for = current.fingerprint(job.as_ref().map(|job| job.folder.as_str()));
+            prep.clone()
+        };
+        if let Some(path) = prep_path(app) {
+            saved.save(&path)?;
+        }
+        Ok(saved.playbook)
+    }
+    .await;
+    PREP_BUSY.store(false, Ordering::SeqCst);
+    match &result {
+        Ok(playbook) => {
+            log::info!("Copiloto: roteiro da sessão pronto ({} caracteres)", playbook.chars().count());
+            let _ = ui_emit(app, "copilot-prep", json!({"text": playbook, "done": true}));
+        }
+        Err(error) => {
+            log::warn!("Copiloto: roteiro não foi gerado: {}", error);
+            let _ = ui_emit(app, "copilot-prep", json!({"error": error, "done": true}));
+        }
+    }
+    let _ = ui_emit(app, "copilot-mode", json!({"label": Live::now().mode_label()}));
+    result
+}
+
+/// Atualiza o perfil "meu jeito de responder" com `lines` (minhas falas transcritas).
+async fn learn_style(app: &AppHandle, lines: Vec<String>) -> Result<String, String> {
+    if STYLE_BUSY.swap(true, Ordering::SeqCst) {
+        return Err("O perfil já está sendo atualizado.".into());
+    }
+    let result = async {
+        let config = cfg();
+        let current = MY_STYLE.lock().unwrap().clone();
+        let user = format!(
+            "Perfil atual:\n{}\n\nFalas minhas transcritas (mais recentes primeiro):\n{}",
+            if current.trim().is_empty() { "(ainda vazio)" } else { current.trim() },
+            lines.iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n")
+        );
+        let system = include_str!("prompts/estilo.md").trim();
+        let profile = chat_stream(&config, &config.strong_model, system, &user, 4000, |_| {}).await?;
+        let profile = profile.trim().to_string();
+        if let Some(path) = style_path(app) {
+            std::fs::write(&path, &profile).map_err(|e| format!("Não consegui salvar o perfil: {}", e))?;
+        }
+        *MY_STYLE.lock().unwrap() = profile.clone();
+        Ok(profile)
+    }
+    .await;
+    STYLE_BUSY.store(false, Ordering::SeqCst);
+    if let Ok(profile) = &result {
+        let _ = ui_emit(app, "copilot-style", json!({"text": profile, "lines": lines.len()}));
+    }
+    result
 }
 
 /// Ensaio de ponta a ponta sem microfone, só em build de dev: `MEETILY_COPILOT_SELFTEST=1`.
@@ -899,6 +1096,12 @@ async fn selftest(app: AppHandle) {
         "(eu) We have a set of cases, like a golden set, and we run the agent against it on every change.",
         "(eles) OK. And what chunking strategy did you use for the documents?",
         "(eles) Fixed size, semantic, something else?",
+    ];
+    const PITCH: [&str; 4] = [
+        "(eles) Oi, aqui é a Ana. Tenho dez minutos, pode começar.",
+        "(eu) Então, hoje o Delfus protege 355 servidores, mais de um milhão de membros.",
+        "(eles) Legal. Mas a gente é bem rígido com fornecedor.",
+        "(eles) Vocês têm SOC 2? Porque sem isso o jurídico trava.",
     ];
     const LINES: [&str; 8] = [
         "(eles) Bom dia, pessoal. Vamos fechar o cronograma da migração do banco de dados.",
@@ -930,7 +1133,28 @@ async fn selftest(app: AppHandle) {
             }
         }
     }
-    let lines = if folder.is_some() { INTERVIEW } else { LINES };
+    // MEETILY_COPILOT_SELFTEST_PREP=<contexto> ensaia uma sessão preparada (pitch): gera o
+    // roteiro antes, como ao começar uma gravação. A preparação anterior volta no fim.
+    let prep_context = std::env::var("MEETILY_COPILOT_SELFTEST_PREP").ok();
+    let previous_prep = PREP.lock().unwrap().clone();
+    if let Some(context) = &prep_context {
+        *PREP.lock().unwrap() = prep::Prep { kind: "pitch".into(), context: context.clone(), ..prep::Prep::default() };
+        let started = Instant::now();
+        match prepare_session(&app).await {
+            Ok(playbook) => log::info!(
+                "Copiloto[ensaio]: roteiro ok ({} caracteres) em {:.1}s",
+                playbook.chars().count(), started.elapsed().as_secs_f32()
+            ),
+            Err(error) => log::warn!("Copiloto[ensaio]: roteiro FALHOU: {}", error),
+        }
+    }
+    let lines: Vec<&str> = if folder.is_some() {
+        INTERVIEW.to_vec()
+    } else if prep_context.is_some() {
+        PITCH.to_vec()
+    } else {
+        LINES.to_vec()
+    };
     let _ = show_panel(&app).await;
     let _ = show_notch(&app).await;
     {
@@ -973,12 +1197,27 @@ async fn selftest(app: AppHandle) {
     let started = Instant::now();
     let stopped = json!({"meeting_name": "Ensaio do copiloto"}).to_string();
     match on_recording_stopped(app.clone(), &stopped).await {
-        Some(Ok(path)) => log::info!(
-            "Copiloto[ensaio]: nota final ok em {:.1}s -> {}",
-            started.elapsed().as_secs_f32(), path
-        ),
+        Some(Ok(path)) => {
+            let body = std::fs::read_to_string(&path).unwrap_or_default();
+            log::info!(
+                "Copiloto[ensaio]: nota final ok em {:.1}s ({} caracteres)",
+                started.elapsed().as_secs_f32(), body.chars().count()
+            );
+            // As falas do ensaio são inventadas: a nota não pode ensinar o perfil de respostas.
+            let _ = std::fs::write(
+                std::env::temp_dir().join("meetily-ensaio-nota.md"),
+                &body,
+            );
+            let _ = std::fs::remove_file(&path);
+        }
         Some(Err(error)) => log::warn!("Copiloto[ensaio]: nota final FALHOU: {}", error),
         None => log::warn!("Copiloto[ensaio]: nota automática desligada (auto_note = false)"),
+    }
+    if prep_context.is_some() {
+        if let Some(path) = prep_path(&app) {
+            let _ = previous_prep.save(&path);
+        }
+        *PREP.lock().unwrap() = previous_prep;
     }
 }
 
@@ -1032,6 +1271,12 @@ pub async fn copilot_get_state(app: AppHandle) -> Result<serde_json::Value, Stri
         "answer": session.answer,
         "note_path": session.note_path,
         "context": context_state(),
+        "prep": *PREP.lock().unwrap(),
+        "prep_stale": PREP.lock().unwrap().stale(job_context().map(|job| job.folder).as_deref()),
+        "kinds": prep::KINDS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
+        "my_style": *MY_STYLE.lock().unwrap(),
+        "mode": Live::now().mode_label(),
+        "dictating": voice::running(),
         "notch_top": app.get_webview_window(NOTCH).and_then(|w| notch_top(&w)),
         "protection": protection(&app),
     }))
@@ -1075,7 +1320,106 @@ pub async fn copilot_set_context(
     *CONTEXT.lock().unwrap() = next;
     let state = context_state();
     let _ = ui_emit(&app, "copilot-context", state.clone());
+    let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
     Ok(state)
+}
+
+/// Guarda o tipo e o contexto da sessão (o roteiro antigo fica até ser regerado).
+#[tauri::command]
+pub async fn copilot_set_prep(app: AppHandle, kind: String, context: String) -> Result<serde_json::Value, String> {
+    let saved = {
+        let mut prep = PREP.lock().unwrap();
+        prep.kind = kind;
+        prep.context = context;
+        prep.clone()
+    };
+    if let Some(path) = prep_path(&app) {
+        saved.save(&path)?;
+    }
+    let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
+    let stale = saved.stale(job_context().map(|job| job.folder).as_deref());
+    Ok(json!({"prep": saved, "prep_stale": stale}))
+}
+
+/// Roteiro editado à mão: passa a valer para o contexto atual.
+#[tauri::command]
+pub async fn copilot_set_playbook(app: AppHandle, playbook: String) -> Result<(), String> {
+    let folder = job_context().map(|job| job.folder);
+    let saved = {
+        let mut prep = PREP.lock().unwrap();
+        prep.playbook = playbook.trim().to_string();
+        prep.playbook_for = prep.fingerprint(folder.as_deref());
+        prep.clone()
+    };
+    if let Some(path) = prep_path(&app) {
+        saved.save(&path)?;
+    }
+    let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn copilot_prepare(app: AppHandle) -> Result<String, String> {
+    prepare_session(&app).await
+}
+
+/// Volta à conversa comum: apaga tipo, contexto e roteiro.
+#[tauri::command]
+pub async fn copilot_clear_prep(app: AppHandle) -> Result<(), String> {
+    let cleared = prep::Prep::default();
+    if let Some(path) = prep_path(&app) {
+        cleared.save(&path)?;
+    }
+    *PREP.lock().unwrap() = cleared;
+    let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
+    Ok(())
+}
+
+/// Começa a ditar pelo microfone (fora de gravação de reunião).
+#[tauri::command]
+pub async fn copilot_dictate_start(app: AppHandle) -> Result<(), String> {
+    if SESSION.lock().unwrap().recording {
+        return Err("Durante a gravação o microfone já está na reunião; digite o contexto.".into());
+    }
+    let emitter = app.clone();
+    voice::start(move |level| {
+        let _ = ui_emit(&emitter, "copilot-voice", json!({"level": level}));
+    })
+}
+
+/// Para o ditado e devolve o texto transcrito no motor local do app.
+#[tauri::command]
+pub async fn copilot_dictate_stop(app: AppHandle) -> Result<String, String> {
+    voice::stop_and_transcribe(&app).await
+}
+
+/// Aprende "meu jeito de responder" com as falas (eu) das conversas já salvas.
+#[tauri::command]
+pub async fn copilot_learn_style(app: AppHandle) -> Result<serde_json::Value, String> {
+    let config = cfg();
+    let notes = notes_dir(&app, &config)?;
+    let jobs = context_root(&app, &config).ok().filter(|root| root.is_dir());
+    let (lines, sources) = tauri::async_runtime::spawn_blocking(move || style::collect(&notes, jobs.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?;
+    if lines.len() < 5 {
+        return Err(format!(
+            "Achei só {} falas suas marcadas em conversas salvas. Grave uma conversa com o copiloto (de preferência com fone) ou escreva o perfil à mão.",
+            lines.len()
+        ));
+    }
+    let count = lines.len();
+    let profile = learn_style(&app, lines).await?;
+    Ok(json!({"text": profile, "lines": count, "sources": sources}))
+}
+
+#[tauri::command]
+pub async fn copilot_save_style(app: AppHandle, text: String) -> Result<(), String> {
+    if let Some(path) = style_path(&app) {
+        std::fs::write(&path, text.trim()).map_err(|e| format!("Não consegui salvar o perfil: {}", e))?;
+    }
+    *MY_STYLE.lock().unwrap() = text.trim().to_string();
+    Ok(())
 }
 
 #[tauri::command]
@@ -1135,7 +1479,7 @@ pub async fn copilot_ask(
     }
 
     let mut user = String::new();
-    let briefing = job_context();
+    let live = Live::now();
     if !summary.is_empty() {
         user.push_str(&format!("Resumo da conversa até aqui:\n{}\n\n", summary));
     }
@@ -1147,7 +1491,7 @@ pub async fn copilot_ask(
     }
     if question.trim().is_empty() {
         user.push_str("Me ajude agora: responda à última pergunta feita na conversa.");
-        if briefing.is_some() {
+        if live.guided() {
             user.push_str("\n\nIdioma: responda no idioma que (eles) estão falando neste trecho.");
         }
     } else {
@@ -1156,7 +1500,7 @@ pub async fn copilot_ask(
 
     let _ = ui_emit(&app, "copilot-answer", json!({"text": "", "done": false}));
     let emitter = app.clone();
-    let system = system_prompt(Role::Ask, briefing.as_ref(), "");
+    let system = live.system(Role::Ask, "");
     let result = chat_stream(&config, &config.fast_model, &system, &user, 900, move |full| {
         let _ = ui_emit(&emitter, "copilot-answer", json!({"text": full, "done": false}));
     })
@@ -1285,7 +1629,7 @@ mod tests {
     #[test]
     fn conversa_comum_nao_recebe_instrucao_de_entrevista_nem_material() {
         for role in [Role::Tips, Role::Ask, Role::Note] {
-            let prompt = system_prompt(role, None, "");
+            let prompt = system_prompt(role, None, None, "", "");
             assert!(!prompt.contains("entrevista de emprego"), "{role:?}");
             assert!(!prompt.contains("# Material"), "{role:?}");
             assert!(prompt.contains(SPEAKER_NOTE), "{role:?}");
@@ -1296,22 +1640,55 @@ mod tests {
     fn entrevista_recebe_o_material_da_vaga_em_todos_os_papeis() {
         let briefing = job_briefing(std::path::Path::new("/vagas/acme"));
         for role in [Role::Tips, Role::Ask, Role::Note] {
-            let prompt = system_prompt(role, Some(&briefing), "");
+            let prompt = system_prompt(role, Some(&briefing), None, "", "");
             assert!(prompt.contains("entrevista de emprego"), "{role:?}");
             assert!(prompt.ends_with("Procuramos pessoa com RAG."), "{role:?}");
         }
         // O loop de dicas depende do marcador para separar o resumo rolante.
         for briefing in [None, Some(&briefing)] {
-            assert!(system_prompt(Role::Tips, briefing, "").contains(SUMMARY_MARK));
+            assert!(system_prompt(Role::Tips, briefing, None, "", "").contains(SUMMARY_MARK));
         }
     }
 
     #[test]
     fn estilo_pedido_pelo_dono_entra_so_nas_anotacoes() {
         let style = "Escreva em tópicos de uma linha.";
-        assert!(system_prompt(Role::Note, None, style).contains(style));
-        assert!(!system_prompt(Role::Tips, None, style).contains(style));
-        assert!(!system_prompt(Role::Ask, None, style).contains(style));
+        assert!(system_prompt(Role::Note, None, None, "", style).contains(style));
+        assert!(!system_prompt(Role::Tips, None, None, "", style).contains(style));
+        assert!(!system_prompt(Role::Ask, None, None, "", style).contains(style));
+    }
+
+    #[test]
+    fn sessao_preparada_troca_os_prompts_e_leva_o_roteiro() {
+        let prep = prep::Prep {
+            kind: "pitch".into(),
+            context: "Pitch de 10 minutos para a Acme.".into(),
+            playbook: "## Checklist\n- combinar o piloto".into(),
+            ..prep::Prep::default()
+        };
+        for role in [Role::Tips, Role::Ask, Role::Note] {
+            let prompt = system_prompt(role, None, Some(&prep), "", "");
+            assert!(prompt.contains("preparou"), "{role:?}");
+            assert!(prompt.contains("Tipo de conversa: Pitch"), "{role:?}");
+            assert!(prompt.contains("- combinar o piloto"), "{role:?}");
+        }
+        // Com vaga escolhida, o modo é entrevista, e o roteiro vem junto.
+        let job = job_briefing(std::path::Path::new("/vagas/acme"));
+        let prompt = system_prompt(Role::Tips, Some(&job), Some(&prep), "", "");
+        assert!(prompt.contains("entrevista de emprego"));
+        assert!(prompt.contains("- combinar o piloto"));
+        assert!(prompt.ends_with("Procuramos pessoa com RAG."));
+        // Preparação vazia é o mesmo que nenhuma.
+        let empty = prep::Prep::default();
+        assert_eq!(system_prompt(Role::Ask, None, Some(&empty), "", ""), system_prompt(Role::Ask, None, None, "", ""));
+    }
+
+    #[test]
+    fn meu_jeito_de_responder_vai_nas_dicas_e_na_pergunta_e_nao_na_nota() {
+        let mine = "## Como eu falo\nComeço direto pelo resultado.";
+        assert!(system_prompt(Role::Tips, None, None, mine, "").contains(mine));
+        assert!(system_prompt(Role::Ask, None, None, mine, "").contains(mine));
+        assert!(!system_prompt(Role::Note, None, None, mine, "").contains(mine));
     }
 
     #[test]
