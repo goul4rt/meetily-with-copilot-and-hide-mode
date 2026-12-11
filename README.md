@@ -1,3 +1,112 @@
+# Meetily + Copiloto (fork não oficial)
+
+> Fork pessoal do [Meetily](https://github.com/Zackriya-Solutions/meetily), sem vínculo com os autores originais. Acrescenta um **copiloto de reunião ao vivo** que fica **fora da captura de tela** no macOS. A gravação e a transcrição continuam 100% locais; só o texto vai para o LLM que você configurar.
+>
+> *Unofficial fork of Meetily that adds a live meeting copilot (tips, answers, interview and pitch prep) shown in a notch that screen sharing does not capture. macOS only. Docs in Portuguese.*
+
+<p align="center">
+  <img src="docs/copiloto/notch-dicas.png" width="760" alt="Notch do copiloto aberto sobre uma chamada, com a pergunta, o que puxar, um cuidado e o que vale perguntar" />
+</p>
+
+## O que o fork adiciona
+
+| | |
+| --- | --- |
+| **Notch no topo da tela** | Uma pílula preta presa na barra de menus mostra a dica do momento. Abre sozinha quando há algo útil e fecha quando não há. Clique para ver tudo. |
+| **Fora da captura de tela** | O notch, o painel e (no modo discreto) a janela principal ficam marcados como não capturáveis. O app confere no WindowServer e, se o sistema não confirmar, esconde o conteúdo. |
+| **Dicas ao vivo** | A cada 45 s, ou logo depois de uma pergunta, o modelo rápido lê o trecho recente e diz: qual foi a pergunta, o que puxar, o que evitar e o que vale perguntar. |
+| **Resposta na hora** | `Control+Alt+Space` escreve a resposta para a última pergunta da conversa, no seu jeito de falar. |
+| **Ler a tela** | `Control+Alt+S` lê o texto da janela da frente pela **API de Acessibilidade** (sem print, sem ScreenCaptureKit) e responde em cima dele. Se houver texto selecionado, usa só a seleção. |
+| **Sessão preparada** | Antes de começar, escolha o tipo (conversa, entrevista, pitch, venda, 1:1) e conte o contexto, digitando ou ditando. O modelo forte escreve um roteiro com objetivo, objeções prováveis e checklist, e o copiloto segue esse roteiro durante a conversa. |
+| **Modo entrevista** | Aponte uma pasta com uma subpasta por vaga (descrição, currículo adaptado, histórias STAR, lições de entrevistas anteriores). As dicas usam esse material, e ao parar sai uma análise da entrevista na pasta da vaga. |
+| **Meu jeito de responder** | Um perfil em primeira pessoa aprendido das suas falas nas conversas gravadas. As respostas sugeridas seguem esse perfil. É editável. |
+| **Notas em tom pessoal** | Ao parar, sai uma nota em Markdown em primeira pessoa ("combinei", "fiquei de"), sem jargão corporativo, com a transcrição anexada. |
+| **Eu x eles** | A transcrição do copiloto marca cada trecho como `(eu)` ou `(eles)` pela energia do microfone e do áudio do sistema, antes da mixagem. Funciona melhor com fone. |
+| **Transcrição melhor em português** | VAD com pausa de 1 s (trechos com mais contexto), corte de trechos longos no ponto mais silencioso e português como idioma padrão. Recomendado: Whisper large-v3-turbo. |
+| **Modo discreto** | Sem ícone na barra de menus e, durante a gravação, sem ícone no Dock. |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/copiloto/notch-fechado.png" alt="Notch fechado no topo da tela mostrando a pergunta do entrevistador" /><br><sub>Fechado: a dica do momento em uma linha.</sub></td>
+    <td width="50%"><img src="docs/copiloto/notch-tela.png" alt="Notch com a resposta gerada a partir do texto lido da tela" /><br><sub>Depois de <code>Control+Alt+S</code>: resposta em cima do que estava na tela.</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/copiloto/painel.png" width="360" alt="Painel do copiloto com a sessão de pitch preparada e o roteiro gerado" />
+  <br><sub>Painel: preparar a sessão, roteiro editável, perfil de respostas, vaga, pergunta e nota final.</sub>
+</p>
+
+Os prints usam dados fictícios. Eles foram feitos num navegador com a API do Tauri simulada, porque o notch e o painel não aparecem em capturas de tela de verdade, e essa é a ideia.
+
+## Atalhos
+
+| Atalho | O que faz |
+| --- | --- |
+| `Control+Alt+Space` | Responde à última pergunta da conversa |
+| `Control+Alt+S` | Lê a janela da frente e responde em cima dela |
+| `Control+Alt+H` | Mostra ou esconde o notch |
+
+## Como rodar
+
+Só macOS (testado no macOS 27 em Apple Silicon). Não há binário assinado: é preciso compilar.
+
+1. Pré-requisitos: Xcode Command Line Tools, `cmake` (`brew install cmake`), Node e Rust. O `rust-toolchain.toml` fixa o Rust 1.99.1.
+2. Siga a [preparação do sidecar](docs/BUILDING.md#first-run-sidecar-setup) do Meetily. O `llama-helper` só compila com:
+   ```bash
+   export CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+   ```
+3. Build e instalação:
+   ```bash
+   cd frontend
+   npx -y pnpm@9.15.9 install --frozen-lockfile
+   npx -y pnpm@9.15.9 run tauri:build
+   ../scripts/copilot-install.sh   # copia para /Applications (feche o Meetily antes)
+   ```
+4. No app, abra o painel (botão **Painel** no notch) e, em **Configuração**, informe um endpoint compatível com a API da OpenAI (por exemplo, um [LiteLLM](https://github.com/BerriAI/litellm)), a chave e os nomes do modelo rápido e do forte. A configuração fica em `~/Library/Application Support/com.meetily.ai/copilot.json`, com permissão 600, e nunca vai para o repositório.
+5. Permissões pedidas pelo macOS: microfone e áudio do sistema (gravação) e Acessibilidade (só para ler a tela). Como o build é assinado ad hoc, o macOS pode pedir de novo a cada build.
+
+Para desenvolver: `cd frontend && npx -y pnpm@9.15.9 run tauri:dev`. O código do copiloto está em `frontend/src-tauri/src/copilot/` (Rust e prompts) e em `frontend/public/copilot.*` e `notch.*` (interface).
+
+## Pasta de vagas (modo entrevista)
+
+Em **Configuração > Pasta das vagas**, aponte uma pasta com este formato. Tudo é opcional, exceto o nome da subpasta:
+
+```text
+vagas/
+├── 2026-12-10-acme-ai-engineer/     # AAAA-MM-DD-empresa-cargo
+│   ├── job_description.md           # a vaga
+│   ├── adapted_data.json            # currículo adaptado (contatos são ignorados)
+│   ├── stretch.md                   # pontos esticados do currículo, para o copiloto avisar
+│   ├── interview_prep.md            # preparação desta entrevista
+│   └── outras notas .md ou .txt
+├── career-ops-data/stories/         # histórias STAR (_index.md + uma por arquivo)
+└── _licoes_entrevistas.md           # lições das entrevistas anteriores
+```
+
+Ao parar a gravação, o copiloto salva `entrevista_<data>.md` (análise) e `transcricao_entrevista_<data>.txt` na pasta da vaga.
+
+## Limites conhecidos
+
+- **"Fora da captura" depende do app que captura.** `screencapture` e o ScreenCaptureKit respeitam a marca (medido com `scripts/capture-probe.swift`), mas o macOS não garante isso para todo app. Teste no Zoom, no Meet ou no Teams que você usa antes de confiar.
+- **O ponto laranja do microfone** é do sistema e aparece com qualquer app gravando, inclusive o da própria chamada.
+- **Eu x eles** é uma estimativa por energia do sinal. Sem fone, a voz dos outros entra no microfone e a marca erra.
+- **Ler a tela** só pega texto que o app expõe para acessibilidade. Canvas, vídeo e imagens ficam de fora.
+- O atualizador automático está desligado neste fork, para o app não ser trocado pelo Meetily original.
+
+## Uso responsável
+
+Avise as pessoas que a conversa está sendo gravada e respeite a lei do seu país sobre gravação. Muitas entrevistas e provas proíbem ajuda externa: o copiloto não muda essas regras, e quem decide usá-lo é responsável por isso.
+
+## Mudanças
+
+Veja o [CHANGELOG](CHANGELOG.md).
+
+---
+
+<details>
+<summary><b>README original do Meetily</b></summary>
+
 <div align="center" style="border-bottom: none">
     <h1>
         <img src="docs/Meetily-6.png" style="border-radius: 10px;" />
@@ -286,3 +395,5 @@ MIT License - Feel free to use this project for your own purposes.
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/chart?repos=Zackriya-Solutions/meetily&type=date&legend=top-left)](https://www.star-history.com/?repos=Zackriya-Solutions%2Fmeetily&type=date&legend=bottom-right)
+
+</details>
