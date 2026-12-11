@@ -860,6 +860,7 @@ pub fn init(app: &AppHandle) {
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.set_content_protected(true);
         }
+        set_tray_visible(app, false);
     }
 
     app.listen("transcript-update", |event| {
@@ -1548,14 +1549,18 @@ pub async fn copilot_final_note(app: AppHandle) -> Result<String, String> {
     result
 }
 
-/// Some com o que entrega o app numa tela compartilhada: o ícone da bandeja (a barra de
-/// menus entra na captura) e o do Dock. A janela principal fica fora da captura.
-fn discreet(app: &AppHandle, on: bool) {
+/// Ícone da barra de menus: no modo discreto ele não aparece nunca (a barra entra na
+/// captura de tela). O app segue acessível pelo Dock.
+fn set_tray_visible(app: &AppHandle, visible: bool) {
     if let Some(tray) = app.tray_by_id("main-tray") {
-        if let Err(e) = tray.set_visible(!on) {
-            log::warn!("Copiloto: não deu para {} o ícone da bandeja: {e}", if on { "esconder" } else { "mostrar" });
+        if let Err(e) = tray.set_visible(visible) {
+            log::warn!("Copiloto: não deu para mudar o ícone da barra de menus: {e}");
         }
     }
+}
+
+/// Durante a gravação, some com o ícone do Dock e tira a janela principal da captura.
+fn discreet(app: &AppHandle, on: bool) {
     #[cfg(target_os = "macos")]
     if let Err(e) = app.set_dock_visibility(!on) {
         log::warn!("Copiloto: não deu para mudar o ícone do Dock: {e}");
@@ -1577,6 +1582,7 @@ pub async fn copilot_set_main_protection(
     if let Some(main) = app.get_webview_window("main") {
         main.set_content_protected(enabled).map_err(|e| e.to_string())?;
     }
+    set_tray_visible(&app, !enabled);
     let recording = SESSION.lock().unwrap().recording;
     if recording {
         discreet(&app, enabled);
