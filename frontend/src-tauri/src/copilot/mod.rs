@@ -154,7 +154,8 @@ pub struct CopilotConfig {
     pub notes_dir: String,
     pub ask_shortcut: String,
     pub panel_shortcut: String,
-    /// "Modo oculto" também na janela principal (best-effort, ver guia).
+    /// Modo discreto: janela principal fora da captura e, durante a gravação,
+    /// sem ícone na barra de menus nem no Dock (eles aparecem ao compartilhar a tela).
     pub protect_main_window: bool,
     /// Repositório de candidaturas (uma pasta por vaga). Vazio = sem modo entrevista.
     pub context_root: String,
@@ -884,6 +885,9 @@ pub fn init(app: &AppHandle) {
     let handle = app.clone();
     app.listen("recording-started", move |_| {
         speaker::clear_labels();
+        if cfg().protect_main_window {
+            discreet(&handle, true);
+        }
         {
             let mut session = SESSION.lock().unwrap();
             *session = Session::default();
@@ -915,6 +919,8 @@ pub fn init(app: &AppHandle) {
     // `recording-stop-complete` só sai em alguns.
     let handle = app.clone();
     app.listen("recording-stopped", move |event| {
+        // Sempre devolve: o modo pode ter sido desligado no meio da gravação.
+        discreet(&handle, false);
         let handle = handle.clone();
         let payload = event.payload().to_string();
         tauri::async_runtime::spawn(async move {
@@ -1542,7 +1548,27 @@ pub async fn copilot_final_note(app: AppHandle) -> Result<String, String> {
     result
 }
 
-/// Liga/desliga o modo oculto na janela principal e devolve o estado real medido.
+/// Some com o que entrega o app numa tela compartilhada: o ícone da bandeja (a barra de
+/// menus entra na captura) e o do Dock. A janela principal fica fora da captura.
+fn discreet(app: &AppHandle, on: bool) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Err(e) = tray.set_visible(!on) {
+            log::warn!("Copiloto: não deu para {} o ícone da bandeja: {e}", if on { "esconder" } else { "mostrar" });
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(e) = app.set_dock_visibility(!on) {
+        log::warn!("Copiloto: não deu para mudar o ícone do Dock: {e}");
+    }
+    if on {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_content_protected(true);
+        }
+    }
+    log::info!("Copiloto: modo discreto {}", if on { "ligado" } else { "desligado" });
+}
+
+/// Liga/desliga o modo discreto e devolve o estado real medido da janela principal.
 #[tauri::command]
 pub async fn copilot_set_main_protection(
     app: AppHandle,
@@ -1550,6 +1576,10 @@ pub async fn copilot_set_main_protection(
 ) -> Result<serde_json::Value, String> {
     if let Some(main) = app.get_webview_window("main") {
         main.set_content_protected(enabled).map_err(|e| e.to_string())?;
+    }
+    let recording = SESSION.lock().unwrap().recording;
+    if recording {
+        discreet(&app, enabled);
     }
     let config = {
         let mut config = CONFIG.lock().unwrap();
