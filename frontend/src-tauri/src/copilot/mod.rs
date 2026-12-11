@@ -9,6 +9,8 @@
 //! registra o módulo, o plugin de atalho e os comandos em `lib.rs`. A extensão apenas
 //! lê o evento `transcript-update`; não mexe na captura nem no STT.
 
+pub mod speaker;
+
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,26 +25,31 @@ const SUMMARY_MARK: &str = "===RESUMO===";
 /// Intervalo mínimo entre chamadas do loop (limita custo: no máximo ~5 por minuto).
 const MIN_GAP_SECS: u64 = 12;
 
+/// Como ler as marcas de quem falou; entra em todos os prompts.
+const SPEAKER_NOTE: &str = "Na transcrição, (eu) marca falas do dono da gravação, captadas no microfone, \
+e (eles) marca os outros participantes, vindos do áudio da chamada. A marca é uma estimativa por volume \
+e pode faltar; sem marca, deduza pelo contexto. A transcrição vem de reconhecimento de fala e pode ter \
+erros; não invente fatos nem nomes.";
+
 const TIPS_SYSTEM: &str = "Você é o copiloto de uma reunião ao vivo e fala só com o dono da gravação. \
 Responda em português do Brasil, em texto simples, curto e direto. Use exatamente este formato:\n\
 DICAS\n- até 3 dicas práticas para o que está sendo discutido agora\n\
 PERGUNTAS EM ABERTO\n- perguntas feitas na reunião que ainda não foram respondidas\n\
-RESPOSTAS SUGERIDAS\n- se alguém acabou de fazer uma pergunta, sugira uma resposta; senão escreva \"nada agora\"\n\
+RESPOSTAS SUGERIDAS\n- se (eles) acabaram de fazer uma pergunta, sugira o que o dono da gravação pode responder; senão escreva \"nada agora\"\n\
 ===RESUMO===\n\
-resumo acumulado da reunião até aqui, em no máximo 120 palavras, incorporando o resumo anterior.\n\
-A transcrição vem de reconhecimento de fala e pode ter erros; não invente fatos.";
+resumo acumulado da reunião até aqui, em no máximo 120 palavras, incorporando o resumo anterior.";
 
 const ASK_SYSTEM: &str = "Você é o copiloto de uma reunião ao vivo e fala só com o dono da gravação. \
 Responda em português do Brasil, de forma direta e curta, pronta para ser dita em voz alta. \
-Se não houver pergunta explícita, responda à última pergunta feita na transcrição. \
-A transcrição pode ter erros de reconhecimento de fala; não invente fatos.";
+Se não houver pergunta explícita, responda à última pergunta que (eles) fizeram na transcrição; \
+se não houver marca, à última pergunta feita.";
 
 const NOTE_SYSTEM: &str = "Você escreve a nota final de uma reunião a partir da transcrição. \
 Responda em português do Brasil, em Markdown, usando exatamente estas seções:\n\
 ## Resumo\n## Decisões\n## Action items\n## Perguntas sem resposta\n\
 Em Action items use uma lista de tarefas (- [ ] tarefa — responsável, prazo se houver). \
 Se uma seção não tiver conteúdo, escreva \"Nada registrado\". \
-A transcrição pode ter erros de reconhecimento de fala; não invente fatos nem nomes.";
+Nos action items do dono da gravação, use \"eu\" como responsável.";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -204,7 +211,7 @@ where
         "stream": true,
         "max_tokens": max_tokens,
         "messages": [
-            {"role": "system", "content": system},
+            {"role": "system", "content": format!("{}\n\n{}", system, SPEAKER_NOTE)},
             {"role": "user", "content": user}
         ]
     }));
@@ -277,7 +284,7 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
     }
 
     let user = format!(
-        "Resumo da reunião até aqui:\n{}\n\nTrecho recente da transcrição (microfone e sistema misturados):\n{}",
+        "Resumo da reunião até aqui:\n{}\n\nTrecho recente da transcrição:\n{}",
         if summary.is_empty() { "(início da reunião)" } else { summary.as_str() },
         window
     );
@@ -398,7 +405,7 @@ async fn build_final_note(app: &AppHandle) -> Result<String, String> {
         .unwrap_or_else(|| "Reunião".to_string());
 
     let user = format!(
-        "Reunião: {}\n\nTranscrição completa (microfone e sistema misturados):\n{}",
+        "Reunião: {}\n\nTranscrição completa:\n{}",
         title, transcript
     );
     let emitter = app.clone();
@@ -550,6 +557,9 @@ struct TranscriptPayload {
     text: String,
     #[serde(default)]
     timestamp: String,
+    /// Início do trecho em segundos desde o começo da gravação.
+    #[serde(default)]
+    audio_start_time: f64,
 }
 
 pub fn init(app: &AppHandle) {
@@ -575,16 +585,23 @@ pub fn init(app: &AppHandle) {
             if text.is_empty() {
                 return;
             }
+            let who = speaker::take_label(update.audio_start_time);
             let mut session = SESSION.lock().unwrap();
-            if text.contains('?') {
+            // Pergunta minha não precisa de resposta sugerida; a deles (ou sem marca) adianta o loop.
+            if text.contains('?') && who != Some(speaker::Speaker::Microphone) {
                 session.question_pending = true;
             }
-            session.segments.push((update.timestamp, text.to_string()));
+            let text = match who {
+                Some(who) => format!("({}) {}", who.label(), text),
+                None => text.to_string(),
+            };
+            session.segments.push((update.timestamp, text));
         }
     });
 
     let handle = app.clone();
     app.listen("recording-started", move |_| {
+        speaker::clear_labels();
         {
             let mut session = SESSION.lock().unwrap();
             *session = Session::default();
@@ -610,6 +627,15 @@ pub fn init(app: &AppHandle) {
         }
     });
 
+    // Item "Copiloto (painel)" do menu da bandeja
+    let handle = app.clone();
+    app.listen("copilot-open-panel", move |_| {
+        let handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = show_panel(&handle).await;
+        });
+    });
+
     spawn_loop(app.clone());
     register_shortcuts(app, &config);
     // MEETILY_COPILOT_PANEL=1 abre o painel já na inicialização (sem esperar gravação/atalho).
@@ -632,14 +658,14 @@ pub fn init(app: &AppHandle) {
 #[cfg(debug_assertions)]
 async fn selftest(app: AppHandle) {
     const LINES: [&str; 8] = [
-        "Bom dia, pessoal. Vamos fechar o cronograma da migração do banco de dados.",
-        "A ideia é migrar a base de clientes no sábado, dia vinte, de madrugada.",
-        "Precisamos de quantas horas de janela para a migração?",
-        "Umas quatro horas, se o teste de carga desta semana passar.",
-        "Decidido então: sábado dia vinte, das duas às seis da manhã.",
-        "Marina, você avisa os clientes até quarta-feira?",
-        "Aviso sim. E quem fica de plantão se precisar de rollback?",
-        "Isso a gente ainda não definiu, fica para a próxima reunião.",
+        "(eles) Bom dia, pessoal. Vamos fechar o cronograma da migração do banco de dados.",
+        "(eu) A ideia é migrar a base de clientes no sábado, dia vinte, de madrugada.",
+        "(eles) Precisamos de quantas horas de janela para a migração?",
+        "(eu) Umas quatro horas, se o teste de carga desta semana passar.",
+        "(eles) Decidido então: sábado dia vinte, das duas às seis da manhã.",
+        "(eles) Você avisa os clientes até quarta-feira?",
+        "(eu) Aviso sim.",
+        "(eles) E quem fica de plantão se precisar de rollback?",
     ];
     let _ = show_panel(&app).await;
     {

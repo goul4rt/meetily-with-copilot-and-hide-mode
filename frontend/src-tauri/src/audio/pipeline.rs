@@ -988,6 +988,8 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    // Fork local (copiloto): energia por canal para estimar "eu x eles"; não altera o áudio
+    speaker_tracker: crate::copilot::speaker::EnergyTracker,
 }
 
 impl AudioPipeline {
@@ -1063,6 +1065,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            speaker_tracker: crate::copilot::speaker::EnergyTracker::new(sample_rate),
         })
     }
 
@@ -1130,6 +1133,7 @@ impl AudioPipeline {
     fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
         // Simple mixing without aggressive ducking
         let mixed_clean = self.mixer.mix_window(&mic_window, &sys_window);
+        self.speaker_tracker.push(mic_window, sys_window);
 
         // NO POST-GAIN NEEDED: Microphone already normalized by EBU R128 to -23 LUFS
         // This is broadcast-standard loudness (Netflix/YouTube/Spotify level)
@@ -1144,6 +1148,7 @@ impl AudioPipeline {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
+                        self.speaker_tracker.tag_segment(segment.start_timestamp_ms, segment.end_timestamp_ms);
                         let transcription_chunk = AudioChunk {
                             data: segment.samples,
                             sample_rate: 16000,
@@ -1186,6 +1191,7 @@ impl AudioPipeline {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
+                        self.speaker_tracker.tag_segment(segment.start_timestamp_ms, segment.end_timestamp_ms);
                         let transcription_chunk = AudioChunk {
                             data: segment.samples,
                             sample_rate: 16000,

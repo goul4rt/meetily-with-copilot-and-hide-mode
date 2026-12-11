@@ -49,6 +49,10 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
             }
         }
         "check_updates" => check_updates_handler(app),
+        // Fork local: o módulo do copiloto escuta este evento e abre o painel
+        "copilot_panel" => {
+            let _ = app.emit("copilot-open-panel", ());
+        }
         "quit" => app.exit(0),
         _ => {}
     }
@@ -389,6 +393,7 @@ fn build_menu<R: Runtime>(
     builder
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&MenuItemBuilder::with_id("open_window", "Open Main Window").build(app)?)
+        .item(&MenuItemBuilder::with_id("copilot_panel", "Copiloto (painel)").build(app)?)
         .item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?)
         .item(&MenuItemBuilder::with_id("check_updates", "Check for Updates").build(app)?)
         .item(&PredefinedMenuItem::separator(app)?)
