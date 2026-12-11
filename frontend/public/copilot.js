@@ -51,7 +51,10 @@
     textFields.forEach((key) => { $(key).value = config[key] || ''; });
     checkFields.forEach((key) => { $(key).checked = !!config[key]; });
     $('interval_secs').value = config.interval_secs || 45;
-    $('askHint').textContent = config.ask_shortcut ? 'Atalho global: ' + config.ask_shortcut : '';
+    $('askHint').textContent = [
+      config.ask_shortcut ? 'Responder: ' + config.ask_shortcut : '',
+      config.screen_shortcut ? 'Ler a tela e responder: ' + config.screen_shortcut : '',
+    ].filter(Boolean).join(' · ');
   }
 
   // Modo entrevista: a vaga escolhida dá o material que o copiloto usa.

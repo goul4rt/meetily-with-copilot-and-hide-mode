@@ -257,6 +257,17 @@
     invoke('copilot_tips_now').catch((error) => { state.tipsBusy = false; setStatus(String(error), 10000); layout(); });
   });
   $('panel').addEventListener('click', () => invoke('copilot_show_panel').catch(() => {}));
+  $('screen').addEventListener('click', () => {
+    $('screen').disabled = true;
+    invoke('copilot_read_screen', { answer: true }).catch(() => {}).finally(() => { $('screen').disabled = false; });
+  });
+  listen('copilot-screen', (event) => {
+    const p = event.payload || {};
+    if (p.reading) setStatus('Lendo a tela…', 0);
+    else if (p.error) setStatus('Tela: ' + p.error, 15000);
+    else if (p.cleared) setStatus('', 0);
+    else if (p.chars) setStatus((p.selection ? 'Seleção lida' : 'Tela lida') + ' · ' + (p.app || 'app') + ' · ' + p.chars + ' caracteres', 8000);
+  });
 
   invoke('copilot_get_state').then((s) => {
     state.recording = s.recording;

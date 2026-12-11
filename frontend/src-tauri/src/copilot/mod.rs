@@ -11,6 +11,7 @@
 
 pub mod briefing;
 pub mod prep;
+pub mod screen;
 pub mod segments;
 pub mod speaker;
 pub mod style;
@@ -154,6 +155,8 @@ pub struct CopilotConfig {
     pub notes_dir: String,
     pub ask_shortcut: String,
     pub panel_shortcut: String,
+    /// Lê o texto da janela da frente (Acessibilidade, sem print) e responde com ele.
+    pub screen_shortcut: String,
     /// Modo discreto: janela principal fora da captura e, durante a gravação,
     /// sem ícone na barra de menus nem no Dock (eles aparecem ao compartilhar a tela).
     pub protect_main_window: bool,
@@ -179,6 +182,7 @@ impl Default for CopilotConfig {
             notes_dir: String::new(),
             ask_shortcut: "Control+Alt+Space".into(),
             panel_shortcut: "Control+Alt+H".into(),
+            screen_shortcut: "Control+Alt+S".into(),
             protect_main_window: false,
             context_root: String::new(),
             note_style: String::new(),
@@ -212,6 +216,30 @@ static CONTEXT: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::ne
 static PREP: Lazy<Mutex<prep::Prep>> = Lazy::new(|| Mutex::new(prep::Prep::default()));
 /// Perfil "meu jeito de responder"; persiste em `copilot_style.md`.
 static MY_STYLE: Lazy<Mutex<String>> = Lazy::new(|| Mutex::new(String::new()));
+/// Último texto lido da tela e quando. Vale por `SCREEN_TTL` (depois a tela já mudou).
+static SCREEN: Lazy<Mutex<Option<(Instant, screen::ScreenText)>>> = Lazy::new(|| Mutex::new(None));
+const SCREEN_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Bloco do texto da tela para a mensagem do usuário ("" se não há leitura recente).
+fn screen_block() -> String {
+    let guard = SCREEN.lock().unwrap();
+    match guard.as_ref() {
+        Some((at, read)) if at.elapsed() < SCREEN_TTL => {
+            let origin = match (read.selection, read.title.is_empty()) {
+                (true, _) => format!("texto que selecionei em {}", read.app),
+                (false, true) => format!("janela de {}", read.app),
+                (false, false) => format!("janela de {} ({})", read.app, read.title),
+            };
+            format!(
+                "O que está na minha tela agora ({origin}, lido há {} s):\n<tela>\n{}\n</tela>\n\n",
+                at.elapsed().as_secs(),
+                read.text
+            )
+        }
+        _ => String::new(),
+    }
+}
+
 static PREP_BUSY: AtomicBool = AtomicBool::new(false);
 static STYLE_BUSY: AtomicBool = AtomicBool::new(false);
 static LOOP_BUSY: AtomicBool = AtomicBool::new(false);
@@ -427,6 +455,10 @@ async fn run_tips(app: AppHandle) -> Result<(), String> {
         if summary.is_empty() { "(início da conversa)" } else { summary.as_str() },
         window
     );
+    let screen = screen_block();
+    if !screen.is_empty() {
+        user = format!("{screen}{user}");
+    }
     if live.guided() {
         user.push_str("\n\n");
         user.push_str(LANGUAGE_NOTE);
@@ -1246,6 +1278,19 @@ fn register_shortcuts(app: &AppHandle, config: &CopilotConfig) {
             log::warn!("Copiloto: não consegui registrar o atalho de pergunta");
         }
     }
+    if !config.screen_shortcut.trim().is_empty() {
+        let result = shortcuts.on_shortcut(config.screen_shortcut.trim(), |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = copilot_read_screen(app, Some(true)).await;
+                });
+            }
+        });
+        if result.is_err() {
+            log::warn!("Copiloto: não consegui registrar o atalho de ler a tela");
+        }
+    }
     if !config.panel_shortcut.trim().is_empty() {
         let result = shortcuts.on_shortcut(config.panel_shortcut.trim(), |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
@@ -1457,6 +1502,49 @@ pub async fn copilot_notch_layout(app: AppHandle, width: f64, height: f64) -> Re
     place_notch(&window, width.clamp(240.0, 720.0), height.clamp(24.0, 640.0))
 }
 
+/// Lê o texto da janela da frente pela Acessibilidade (sem print) e guarda para as dicas
+/// e respostas. Com `answer`, já pede a resposta em cima dele.
+#[tauri::command]
+pub async fn copilot_read_screen(app: AppHandle, answer: Option<bool>) -> Result<serde_json::Value, String> {
+    let _ = ui_emit(&app, "copilot-screen", json!({"reading": true}));
+    let read = tauri::async_runtime::spawn_blocking(screen::read_front)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    let read = match read {
+        Ok(read) => read,
+        Err(error) => {
+            log::warn!("Copiloto: leitura da tela falhou: {error}");
+            let _ = ui_emit(&app, "copilot-screen", json!({"error": error}));
+            return Err(error);
+        }
+    };
+    // Só o tamanho no log: o conteúdo da tela é privado.
+    log::info!("Copiloto: tela lida ({} caracteres, seleção: {})", read.text.len(), read.selection);
+    let info = json!({
+        "app": read.app,
+        "title": read.title,
+        "chars": read.text.chars().count(),
+        "selection": read.selection,
+        "preview": read.text.chars().take(160).collect::<String>(),
+    });
+    *SCREEN.lock().unwrap() = Some((Instant::now(), read));
+    let _ = ui_emit(&app, "copilot-screen", info.clone());
+    if answer.unwrap_or(false) {
+        let _ = show_notch(&app).await;
+        let _ = copilot_ask(app, None, None).await;
+    }
+    Ok(info)
+}
+
+/// Esquece o texto lido da tela.
+#[tauri::command]
+pub async fn copilot_clear_screen(app: AppHandle) -> Result<(), String> {
+    *SCREEN.lock().unwrap() = None;
+    let _ = ui_emit(&app, "copilot-screen", json!({"cleared": true}));
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn copilot_tips_now(app: AppHandle) -> Result<(), String> {
     run_tips(app).await
@@ -1479,8 +1567,9 @@ pub async fn copilot_ask(
     };
     let question = question.unwrap_or_default();
     let context = context.unwrap_or_default();
-    if window.trim().is_empty() && question.trim().is_empty() {
-        let error = "Sem transcrição recente e sem pergunta digitada.".to_string();
+    let screen = screen_block();
+    if window.trim().is_empty() && question.trim().is_empty() && screen.is_empty() {
+        let error = "Sem transcrição recente, sem pergunta digitada e sem tela lida.".to_string();
         let _ = ui_emit(&app, "copilot-answer", json!({"error": error, "done": true}));
         return Err(error);
     }
@@ -1496,7 +1585,17 @@ pub async fn copilot_ask(
     if !context.trim().is_empty() {
         user.push_str(&format!("Contexto extra que eu escolhi:\n{}\n\n", context.trim()));
     }
-    if question.trim().is_empty() {
+    user.push_str(&screen);
+    if question.trim().is_empty() && !screen.is_empty() {
+        user.push_str(
+            "Me ajude agora com o que está na tela, ligando à conversa: se houver uma pergunta, \
+             exercício ou problema ali, me dê a resposta pronta; se for material de apoio, \
+             o que eu devo dizer ou perguntar sobre ele.",
+        );
+        if live.guided() {
+            user.push_str("\n\nIdioma: responda no idioma que (eles) estão falando neste trecho.");
+        }
+    } else if question.trim().is_empty() {
         user.push_str("Me ajude agora: responda à última pergunta feita na conversa.");
         if live.guided() {
             user.push_str("\n\nIdioma: responda no idioma que (eles) estão falando neste trecho.");
