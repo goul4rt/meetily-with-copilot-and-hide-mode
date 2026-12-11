@@ -22,7 +22,12 @@ use super::vad::{ContinuousVadProcessor};
 /// indefinitely, withholds live transcript emission, and overruns the
 /// accumulated-speech-buffer warning threshold. Bounded live segmentation
 /// during continuous speech is tracked separately in #756.
-const VAD_REDEMPTION_TIME_MS: u32 = 500;
+///
+/// Fork local: 1000ms em vez dos 500ms do upstream. Medido numa chamada real em
+/// PT-BR, trechos mais longos dão contexto ao reconhecedor e recuperam falas que
+/// saíam truncadas ou vazias; o custo é ~0,5 s a mais de espera por trecho.
+/// Trechos acima de ~25 s são cortados em `copilot::segments::split_long`.
+const VAD_REDEMPTION_TIME_MS: u32 = 1000;
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_mixing_tests {
@@ -1144,7 +1149,7 @@ impl AudioPipeline {
         // STEP 3: Send mixed audio for transcription (VAD + Whisper)
         match self.vad_processor.process_audio(&mixed_with_gain) {
             Ok(speech_segments) => {
-                for segment in speech_segments {
+                for segment in crate::copilot::segments::split_long(speech_segments) {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
@@ -1187,7 +1192,7 @@ impl AudioPipeline {
         self.mix_ready(true, 0.0);
         match self.vad_processor.flush() {
             Ok(final_segments) => {
-                for segment in final_segments {
+                for segment in crate::copilot::segments::split_long(final_segments) {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
@@ -1412,9 +1417,8 @@ mod policy_tests {
 
     #[test]
     fn test_live_vad_redemption_matches_pro_policy() {
-        // Live uses the established 500ms pause policy; it does not bound
-        // uninterrupted speech. Batch import/retranscription use 2000ms.
-        // See #679 and #756.
-        assert_eq!(VAD_REDEMPTION_TIME_MS, 500);
+        // Upstream usa 500ms ao vivo; este fork usa 1000ms (ver a constante).
+        // Batch import/retranscription use 2000ms. See #679 and #756.
+        assert_eq!(VAD_REDEMPTION_TIME_MS, 1000);
     }
 }

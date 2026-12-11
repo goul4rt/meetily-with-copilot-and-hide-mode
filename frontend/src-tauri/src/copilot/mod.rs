@@ -9,6 +9,7 @@
 //! registra o módulo, o plugin de atalho e os comandos em `lib.rs`. A extensão apenas
 //! lê o evento `transcript-update`; não mexe na captura nem no STT.
 
+pub mod segments;
 pub mod speaker;
 
 use once_cell::sync::Lazy;
@@ -615,16 +616,15 @@ pub fn init(app: &AppHandle) {
         });
     });
 
+    // `recording-stopped` sai em todo caminho de parada (botão, bandeja, parada automática);
+    // `recording-stop-complete` só sai em alguns.
     let handle = app.clone();
-    app.listen("recording-stop-complete", move |_| {
-        SESSION.lock().unwrap().recording = false;
-        let _ = handle.emit_to(PANEL, "copilot-session", json!({"recording": false}));
-        if cfg().auto_note {
-            let handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = copilot_final_note(handle).await;
-            });
-        }
+    app.listen("recording-stopped", move |event| {
+        let handle = handle.clone();
+        let payload = event.payload().to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = on_recording_stopped(handle, &payload).await;
+        });
     });
 
     // Item "Copiloto (painel)" do menu da bandeja
@@ -652,6 +652,28 @@ pub fn init(app: &AppHandle) {
     log::info!("Copiloto inicializado");
 }
 
+/// Fim da gravação: fecha a sessão e, se configurado, gera a nota final.
+/// `payload` é o JSON do evento `recording-stopped` (traz `meeting_name`).
+async fn on_recording_stopped(app: AppHandle, payload: &str) -> Option<Result<String, String>> {
+    {
+        let mut session = SESSION.lock().unwrap();
+        session.recording = false;
+        let name = serde_json::from_str::<serde_json::Value>(payload)
+            .ok()
+            .and_then(|payload| payload["meeting_name"].as_str().map(str::to_string));
+        if name.as_deref().is_some_and(|name| !name.trim().is_empty()) {
+            session.meeting_name = name;
+        }
+    }
+    let _ = app.emit_to(PANEL, "copilot-session", json!({"recording": false}));
+    if !cfg().auto_note {
+        return None;
+    }
+    // Folga para os últimos trechos transcritos chegarem antes da nota.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    Some(copilot_final_note(app).await)
+}
+
 /// Ensaio de ponta a ponta sem microfone, só em build de dev: `MEETILY_COPILOT_SELFTEST=1`.
 /// Injeta uma transcrição sintética e roda dicas, pergunta e nota final contra o LLM
 /// configurado, pelo mesmo caminho da gravação real. O log traz só tamanhos e tempos.
@@ -672,7 +694,6 @@ async fn selftest(app: AppHandle) {
         let mut session = SESSION.lock().unwrap();
         *session = Session::default();
         session.recording = true;
-        session.meeting_name = Some("Ensaio do copiloto".into());
         session.segments = LINES
             .iter()
             .enumerate()
@@ -705,15 +726,16 @@ async fn selftest(app: AppHandle) {
         Err(error) => log::warn!("Copiloto[ensaio]: pergunta FALHOU: {}", error),
     }
 
-    SESSION.lock().unwrap().recording = false;
-    let _ = app.emit_to(PANEL, "copilot-session", json!({"recording": false}));
+    // Mesmo tratamento do evento `recording-stopped` de uma gravação real.
     let started = Instant::now();
-    match copilot_final_note(app.clone()).await {
-        Ok(path) => log::info!(
+    let stopped = json!({"meeting_name": "Ensaio do copiloto"}).to_string();
+    match on_recording_stopped(app.clone(), &stopped).await {
+        Some(Ok(path)) => log::info!(
             "Copiloto[ensaio]: nota final ok em {:.1}s -> {}",
             started.elapsed().as_secs_f32(), path
         ),
-        Err(error) => log::warn!("Copiloto[ensaio]: nota final FALHOU: {}", error),
+        Some(Err(error)) => log::warn!("Copiloto[ensaio]: nota final FALHOU: {}", error),
+        None => log::warn!("Copiloto[ensaio]: nota automática desligada (auto_note = false)"),
     }
 }
 
@@ -861,10 +883,12 @@ pub async fn copilot_final_note(app: AppHandle) -> Result<String, String> {
     NOTE_BUSY.store(false, Ordering::SeqCst);
     match &result {
         Ok(path) => {
+            log::info!("Copiloto: nota final salva");
             SESSION.lock().unwrap().note_path = Some(path.clone());
             let _ = app.emit_to(PANEL, "copilot-note", json!({"path": path, "done": true}));
         }
         Err(error) => {
+            log::warn!("Copiloto: nota final não foi gerada: {}", error);
             let _ = app.emit_to(PANEL, "copilot-note", json!({"error": error, "done": true}));
         }
     }
