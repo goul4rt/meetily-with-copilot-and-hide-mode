@@ -978,6 +978,7 @@ pub fn run() {
             copilot::copilot_save_style,
             copilot::copilot_read_screen,
             copilot::copilot_clear_screen,
+            copilot::copilot_toggle_recording,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

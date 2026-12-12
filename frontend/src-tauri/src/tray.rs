@@ -58,7 +58,15 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
     }
 }
 fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
-    focus_main_window(app);
+    toggle_recording(app, true);
+}
+
+/// Inicia ou para a gravação. `focus = false` (notch do copiloto) não traz a janela
+/// principal para frente, para não tirar o foco da chamada.
+pub fn toggle_recording<R: Runtime>(app: &AppHandle<R>, focus: bool) {
+    if focus {
+        focus_main_window(app);
+    }
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if crate::is_recording().await {

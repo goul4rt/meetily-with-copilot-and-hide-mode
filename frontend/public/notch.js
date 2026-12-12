@@ -119,6 +119,8 @@
   }
 
   function renderBody() {
+    $('record').textContent = state.recording ? '■ Parar' : '● Gravar';
+    $('record').classList.toggle('live', state.recording);
     $('warn').hidden = !hidden();
     const show = !hidden();
     $('answerBox').hidden = !(show && state.showAnswer && (state.answer || state.answerBusy));
@@ -257,6 +259,12 @@
     invoke('copilot_tips_now').catch((error) => { state.tipsBusy = false; setStatus(String(error), 10000); layout(); });
   });
   $('panel').addEventListener('click', () => invoke('copilot_show_panel').catch(() => {}));
+  $('record').addEventListener('click', () => {
+    $('record').disabled = true;
+    setStatus(state.recording ? 'Parando a gravação…' : 'Começando a gravar…', 6000);
+    layout();
+    invoke('copilot_toggle_recording').catch(() => {}).finally(() => setTimeout(() => { $('record').disabled = false; }, 1500));
+  });
   $('screen').addEventListener('click', () => {
     $('screen').disabled = true;
     invoke('copilot_read_screen', { answer: true }).catch(() => {}).finally(() => { $('screen').disabled = false; });

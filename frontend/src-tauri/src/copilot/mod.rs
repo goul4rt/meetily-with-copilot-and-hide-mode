@@ -11,6 +11,7 @@
 
 pub mod briefing;
 pub mod prep;
+pub mod project;
 pub mod screen;
 pub mod segments;
 pub mod speaker;
@@ -65,9 +66,11 @@ fn system_prompt(
     prep: Option<&prep::Prep>,
     my_style: &str,
     note_style: &str,
+    work: Option<&briefing::Briefing>,
 ) -> String {
     let prep = prep.filter(|prep| prep.active());
-    let base = match (role, job.is_some(), prep.is_some()) {
+    let work = work.filter(|_| job.is_none());
+    let base = match (role, job.is_some(), prep.is_some() || work.is_some()) {
         (Role::Tips, true, _) => include_str!("prompts/dicas_entrevista.md"),
         (Role::Ask, true, _) => include_str!("prompts/pergunta_entrevista.md"),
         (Role::Note, true, _) => include_str!("prompts/nota_entrevista.md"),
@@ -99,12 +102,18 @@ fn system_prompt(
         prompt.push_str("\n\n");
         prompt.push_str(&job.text);
     }
+    if let Some(work) = work {
+        prompt.push_str("\n\n");
+        prompt.push_str(&work.text);
+    }
     prompt
 }
 
 /// Tudo o que foi preparado antes da conversa, lido de uma vez.
 struct Live {
     job: Option<briefing::Briefing>,
+    /// Projeto de trabalho escolhido (só vale sem vaga).
+    work: Option<briefing::Briefing>,
     prep: Option<prep::Prep>,
     style: String,
 }
@@ -113,27 +122,38 @@ impl Live {
     fn now() -> Live {
         Live {
             job: job_context(),
+            work: work_context(),
             prep: Some(PREP.lock().unwrap().clone()).filter(|prep| prep.active()),
             style: MY_STYLE.lock().unwrap().clone(),
         }
     }
 
     fn system(&self, role: Role, note_style: &str) -> String {
-        system_prompt(role, self.job.as_ref(), self.prep.as_ref(), &self.style, note_style)
+        system_prompt(role, self.job.as_ref(), self.prep.as_ref(), &self.style, note_style, self.work.as_ref())
     }
 
     /// Há material ou roteiro (em outro idioma, às vezes): vale reforçar o idioma.
     fn guided(&self) -> bool {
-        self.job.is_some() || self.prep.is_some()
+        self.job.is_some() || self.prep.is_some() || self.work.is_some()
     }
 
-    fn mode_label(&self) -> &'static str {
-        match (&self.job, &self.prep) {
-            (Some(_), _) => "Entrevista",
-            (None, Some(prep)) => prep::kind_label(&prep.kind),
-            (None, None) => "Conversa",
+    fn mode_label(&self) -> String {
+        let short = |name: &str| -> String {
+            if name.chars().count() <= 18 {
+                name.to_string()
+            } else {
+                format!("{}…", name.chars().take(17).collect::<String>().trim_end())
+            }
+        };
+        match (&self.job, &self.work, &self.prep) {
+            (Some(_), _, _) => "Entrevista".into(),
+            (None, Some(work), Some(prep)) => format!("{} · {}", prep::kind_label(&prep.kind), short(&work.folder)),
+            (None, Some(work), None) => format!("Trabalho · {}", short(&work.folder)),
+            (None, None, Some(prep)) => prep::kind_label(&prep.kind).into(),
+            (None, None, None) => "Conversa".into(),
         }
     }
+
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -157,11 +177,15 @@ pub struct CopilotConfig {
     pub panel_shortcut: String,
     /// Lê o texto da janela da frente (Acessibilidade, sem print) e responde com ele.
     pub screen_shortcut: String,
+    /// Inicia ou para a gravação sem trazer a janela principal para frente.
+    pub record_shortcut: String,
     /// Modo discreto: janela principal fora da captura e, durante a gravação,
     /// sem ícone na barra de menus nem no Dock (eles aparecem ao compartilhar a tela).
     pub protect_main_window: bool,
     /// Repositório de candidaturas (uma pasta por vaga). Vazio = sem modo entrevista.
     pub context_root: String,
+    /// Pasta com uma subpasta por projeto de trabalho. Vazio = sem projetos.
+    pub work_root: String,
     /// Instruções livres de estilo para as anotações.
     pub note_style: String,
     /// Atualizar o perfil "meu jeito de responder" ao fim de cada conversa.
@@ -183,8 +207,10 @@ impl Default for CopilotConfig {
             ask_shortcut: "Control+Alt+Space".into(),
             panel_shortcut: "Control+Alt+H".into(),
             screen_shortcut: "Control+Alt+S".into(),
+            record_shortcut: "Control+Alt+R".into(),
             protect_main_window: false,
             context_root: String::new(),
+            work_root: String::new(),
             note_style: String::new(),
             learn_style: true,
         }
@@ -212,6 +238,8 @@ static SESSION: Lazy<Mutex<Session>> = Lazy::new(|| Mutex::new(Session::default(
 /// Material da vaga escolhida no painel. Fica fora da sessão porque é escolhido antes de
 /// gravar e vale até ser trocado ou limpo.
 static CONTEXT: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::new(None));
+/// Projeto de trabalho escolhido no painel (exclusivo com a vaga).
+static WORK: Lazy<Mutex<Option<briefing::Briefing>>> = Lazy::new(|| Mutex::new(None));
 /// Sessão preparada (tipo, contexto, roteiro); persiste em `copilot_session.json`.
 static PREP: Lazy<Mutex<prep::Prep>> = Lazy::new(|| Mutex::new(prep::Prep::default()));
 /// Perfil "meu jeito de responder"; persiste em `copilot_style.md`.
@@ -259,6 +287,24 @@ fn cfg() -> CopilotConfig {
 
 fn job_context() -> Option<briefing::Briefing> {
     CONTEXT.lock().unwrap().clone()
+}
+
+fn work_context() -> Option<briefing::Briefing> {
+    WORK.lock().unwrap().clone()
+}
+
+/// Chave do material escolhido, para saber se o roteiro foi feito para ele.
+fn material_key() -> Option<String> {
+    job_context()
+        .map(|job| job.folder)
+        .or_else(|| work_context().map(|work| format!("projeto:{}", work.folder)))
+}
+
+fn work_root(app: &AppHandle, config: &CopilotConfig) -> Result<PathBuf, String> {
+    if config.work_root.trim().is_empty() {
+        return Err("Defina a pasta dos projetos de trabalho na Configuração.".into());
+    }
+    expand_path(app, &config.work_root)
 }
 
 /// Caminho digitado na configuração, aceitando `~/`.
@@ -623,7 +669,14 @@ async fn build_final_note(app: &AppHandle) -> Result<String, String> {
     })
     .await?;
 
-    let dir = notes_dir(app, &config)?;
+    let mut dir = notes_dir(app, &config)?;
+    // Conversa de trabalho: as notas do projeto ficam juntas, numa subpasta com o nome dele
+    // (nunca dentro da pasta do projeto, que costuma ser um repositório do cliente).
+    if briefing.is_none() {
+        if let Some(work) = &live.work {
+            dir = dir.join(&work.folder);
+        }
+    }
     let files = note_files(briefing.as_ref(), &dir, &title, chrono::Local::now(), &body, &transcript);
     for (path, content) in &files {
         if let Some(parent) = path.parent() {
@@ -935,7 +988,14 @@ pub fn init(app: &AppHandle) {
                 }
             }
         }
-        let folder = job_context().map(|job| job.folder);
+        if let Some(current) = work_context() {
+            if let Ok(root) = work_root(&handle, &cfg()) {
+                if let Ok(fresh) = project::load(&root, &current.folder) {
+                    *WORK.lock().unwrap() = Some(fresh);
+                }
+            }
+        }
+        let folder = material_key();
         let stale = PREP.lock().unwrap().stale(folder.as_deref());
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
@@ -1036,18 +1096,19 @@ async fn prepare_session(app: &AppHandle) -> Result<String, String> {
     let result = async {
         let config = cfg();
         let job = job_context();
+        let work = if job.is_none() { work_context() } else { None };
         let current = PREP.lock().unwrap().clone();
-        if current.context.trim().is_empty() && job.is_none() {
-            return Err("Conte o contexto (ou escolha uma vaga) antes de preparar.".to_string());
+        if current.context.trim().is_empty() && job.is_none() && work.is_none() {
+            return Err("Conte o contexto (ou escolha uma vaga ou um projeto) antes de preparar.".to_string());
         }
         let mut system = include_str!("prompts/planejar.md").trim().to_string();
         let my_style = MY_STYLE.lock().unwrap().clone();
         if !my_style.trim().is_empty() {
             system.push_str(&format!("\n\n# Perfil dele (como ele fala)\n{}", my_style.trim()));
         }
-        if let Some(job) = &job {
+        if let Some(material) = job.as_ref().or(work.as_ref()) {
             system.push_str("\n\n");
-            system.push_str(&job.text);
+            system.push_str(&material.text);
         }
         let user = format!(
             "Tipo de conversa: {}\n\nO que eu contei:\n{}",
@@ -1063,7 +1124,7 @@ async fn prepare_session(app: &AppHandle) -> Result<String, String> {
         let saved = {
             let mut prep = PREP.lock().unwrap();
             prep.playbook = playbook.trim().to_string();
-            prep.playbook_for = current.fingerprint(job.as_ref().map(|job| job.folder.as_str()));
+            prep.playbook_for = current.fingerprint(material_key().as_deref());
             prep.clone()
         };
         if let Some(path) = prep_path(app) {
@@ -1278,6 +1339,16 @@ fn register_shortcuts(app: &AppHandle, config: &CopilotConfig) {
             log::warn!("Copiloto: não consegui registrar o atalho de pergunta");
         }
     }
+    if !config.record_shortcut.trim().is_empty() {
+        let result = shortcuts.on_shortcut(config.record_shortcut.trim(), |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                crate::tray::toggle_recording(app, false);
+            }
+        });
+        if result.is_err() {
+            log::warn!("Copiloto: não consegui registrar o atalho de gravar");
+        }
+    }
     if !config.screen_shortcut.trim().is_empty() {
         let result = shortcuts.on_shortcut(config.screen_shortcut.trim(), |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
@@ -1324,7 +1395,7 @@ pub async fn copilot_get_state(app: AppHandle) -> Result<serde_json::Value, Stri
         "note_path": session.note_path,
         "context": context_state(),
         "prep": *PREP.lock().unwrap(),
-        "prep_stale": PREP.lock().unwrap().stale(job_context().map(|job| job.folder).as_deref()),
+        "prep_stale": PREP.lock().unwrap().stale(material_key().as_deref()),
         "kinds": prep::KINDS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         "my_style": *MY_STYLE.lock().unwrap(),
         "mode": Live::now().mode_label(),
@@ -1334,42 +1405,68 @@ pub async fn copilot_get_state(app: AppHandle) -> Result<serde_json::Value, Stri
     }))
 }
 
-/// O que o painel mostra sobre a vaga escolhida (sem o texto do material).
+/// O que o painel mostra sobre o material escolhido (sem o texto): vaga ou projeto.
 fn context_state() -> serde_json::Value {
-    match job_context() {
-        Some(briefing) => json!({
+    let state = |source: &str, briefing: briefing::Briefing| {
+        json!({
+            "source": source,
             "folder": briefing.folder,
             "files": briefing.files,
             "chars": briefing.text.chars().count(),
-        }),
-        None => serde_json::Value::Null,
+        })
+    };
+    match (job_context(), work_context()) {
+        (Some(job), _) => state("vaga", job),
+        (None, Some(work)) => state("projeto", work),
+        (None, None) => serde_json::Value::Null,
     }
 }
 
-/// Pastas de vaga que batem com a busca, da mais recente para a mais antiga.
+/// Vagas e projetos cujo nome bate com a busca. Cada fonte só entra se estiver configurada;
+/// erro só quando nenhuma está.
 #[tauri::command]
-pub async fn copilot_list_contexts(app: AppHandle, query: String) -> Result<Vec<String>, String> {
-    let root = context_root(&app, &cfg())?;
-    if !root.is_dir() {
-        return Err(format!("Não achei a pasta das vagas em {}.", root.display()));
+pub async fn copilot_list_contexts(app: AppHandle, query: String) -> Result<Vec<serde_json::Value>, String> {
+    let config = cfg();
+    let jobs = context_root(&app, &config).ok().filter(|root| root.is_dir());
+    let works = work_root(&app, &config).ok().filter(|root| root.is_dir());
+    if jobs.is_none() && works.is_none() {
+        return Err("Defina a pasta das vagas ou a dos projetos na Configuração.".into());
     }
-    let folders = briefing::list(&root, &query, 8);
-    log::debug!("Copiloto: painel listou {} vagas", folders.len());
-    Ok(folders)
+    let mut found = Vec::new();
+    if let Some(root) = &works {
+        for name in project::list(root, &query, 6) {
+            found.push(json!({"source": "projeto", "name": name}));
+        }
+    }
+    if let Some(root) = &jobs {
+        for name in briefing::list(root, &query, 6) {
+            found.push(json!({"source": "vaga", "name": name}));
+        }
+    }
+    log::debug!("Copiloto: painel listou {} materiais", found.len());
+    Ok(found)
 }
 
-/// Entra no modo entrevista com o material da vaga `folder`; `None` volta à conversa comum.
+/// Escolhe o material da conversa: `source` "vaga" (modo entrevista) ou "projeto"
+/// (conversa de trabalho). `folder` vazio volta à conversa comum. Um substitui o outro.
 #[tauri::command]
 pub async fn copilot_set_context(
     app: AppHandle,
     folder: Option<String>,
+    source: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let next = match folder {
-        Some(folder) => Some(briefing::load(&context_root(&app, &cfg())?, &folder)?),
-        None => None,
+    let config = cfg();
+    let (job, work) = match (folder, source.as_deref()) {
+        (None, _) => (None, None),
+        (Some(folder), Some("projeto")) => (None, Some(project::load(&work_root(&app, &config)?, &folder)?)),
+        (Some(folder), _) => (Some(briefing::load(&context_root(&app, &config)?, &folder)?), None),
     };
-    log::info!("Copiloto: modo {}", if next.is_some() { "entrevista" } else { "conversa" });
-    *CONTEXT.lock().unwrap() = next;
+    log::info!(
+        "Copiloto: modo {}",
+        if job.is_some() { "entrevista" } else if work.is_some() { "trabalho" } else { "conversa" }
+    );
+    *CONTEXT.lock().unwrap() = job;
+    *WORK.lock().unwrap() = work;
     let state = context_state();
     let _ = ui_emit(&app, "copilot-context", state.clone());
     let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
@@ -1389,14 +1486,14 @@ pub async fn copilot_set_prep(app: AppHandle, kind: String, context: String) -> 
         saved.save(&path)?;
     }
     let _ = ui_emit(&app, "copilot-mode", json!({"label": Live::now().mode_label()}));
-    let stale = saved.stale(job_context().map(|job| job.folder).as_deref());
+    let stale = saved.stale(material_key().as_deref());
     Ok(json!({"prep": saved, "prep_stale": stale}))
 }
 
 /// Roteiro editado à mão: passa a valer para o contexto atual.
 #[tauri::command]
 pub async fn copilot_set_playbook(app: AppHandle, playbook: String) -> Result<(), String> {
-    let folder = job_context().map(|job| job.folder);
+    let folder = material_key();
     let saved = {
         let mut prep = PREP.lock().unwrap();
         prep.playbook = playbook.trim().to_string();
@@ -1535,6 +1632,13 @@ pub async fn copilot_read_screen(app: AppHandle, answer: Option<bool>) -> Result
         let _ = copilot_ask(app, None, None).await;
     }
     Ok(info)
+}
+
+/// Inicia ou para a gravação pelo notch, sem tirar o foco da chamada.
+#[tauri::command]
+pub async fn copilot_toggle_recording(app: AppHandle) -> Result<(), String> {
+    crate::tray::toggle_recording(&app, false);
+    Ok(())
 }
 
 /// Esquece o texto lido da tela.
@@ -1764,7 +1868,7 @@ mod tests {
     #[test]
     fn conversa_comum_nao_recebe_instrucao_de_entrevista_nem_material() {
         for role in [Role::Tips, Role::Ask, Role::Note] {
-            let prompt = system_prompt(role, None, None, "", "");
+            let prompt = system_prompt(role, None, None, "", "", None);
             assert!(!prompt.contains("entrevista de emprego"), "{role:?}");
             assert!(!prompt.contains("# Material"), "{role:?}");
             assert!(prompt.contains(SPEAKER_NOTE), "{role:?}");
@@ -1775,22 +1879,22 @@ mod tests {
     fn entrevista_recebe_o_material_da_vaga_em_todos_os_papeis() {
         let briefing = job_briefing(std::path::Path::new("/vagas/acme"));
         for role in [Role::Tips, Role::Ask, Role::Note] {
-            let prompt = system_prompt(role, Some(&briefing), None, "", "");
+            let prompt = system_prompt(role, Some(&briefing), None, "", "", None);
             assert!(prompt.contains("entrevista de emprego"), "{role:?}");
             assert!(prompt.ends_with("Procuramos pessoa com RAG."), "{role:?}");
         }
         // O loop de dicas depende do marcador para separar o resumo rolante.
         for briefing in [None, Some(&briefing)] {
-            assert!(system_prompt(Role::Tips, briefing, None, "", "").contains(SUMMARY_MARK));
+            assert!(system_prompt(Role::Tips, briefing, None, "", "", None).contains(SUMMARY_MARK));
         }
     }
 
     #[test]
     fn estilo_pedido_pelo_dono_entra_so_nas_anotacoes() {
         let style = "Escreva em tópicos de uma linha.";
-        assert!(system_prompt(Role::Note, None, None, "", style).contains(style));
-        assert!(!system_prompt(Role::Tips, None, None, "", style).contains(style));
-        assert!(!system_prompt(Role::Ask, None, None, "", style).contains(style));
+        assert!(system_prompt(Role::Note, None, None, "", style, None).contains(style));
+        assert!(!system_prompt(Role::Tips, None, None, "", style, None).contains(style));
+        assert!(!system_prompt(Role::Ask, None, None, "", style, None).contains(style));
     }
 
     #[test]
@@ -1802,28 +1906,28 @@ mod tests {
             ..prep::Prep::default()
         };
         for role in [Role::Tips, Role::Ask, Role::Note] {
-            let prompt = system_prompt(role, None, Some(&prep), "", "");
+            let prompt = system_prompt(role, None, Some(&prep), "", "", None);
             assert!(prompt.contains("preparou"), "{role:?}");
             assert!(prompt.contains("Tipo de conversa: Pitch"), "{role:?}");
             assert!(prompt.contains("- combinar o piloto"), "{role:?}");
         }
         // Com vaga escolhida, o modo é entrevista, e o roteiro vem junto.
         let job = job_briefing(std::path::Path::new("/vagas/acme"));
-        let prompt = system_prompt(Role::Tips, Some(&job), Some(&prep), "", "");
+        let prompt = system_prompt(Role::Tips, Some(&job), Some(&prep), "", "", None);
         assert!(prompt.contains("entrevista de emprego"));
         assert!(prompt.contains("- combinar o piloto"));
         assert!(prompt.ends_with("Procuramos pessoa com RAG."));
         // Preparação vazia é o mesmo que nenhuma.
         let empty = prep::Prep::default();
-        assert_eq!(system_prompt(Role::Ask, None, Some(&empty), "", ""), system_prompt(Role::Ask, None, None, "", ""));
+        assert_eq!(system_prompt(Role::Ask, None, Some(&empty), "", "", None), system_prompt(Role::Ask, None, None, "", "", None));
     }
 
     #[test]
     fn meu_jeito_de_responder_vai_nas_dicas_e_na_pergunta_e_nao_na_nota() {
         let mine = "## Como eu falo\nComeço direto pelo resultado.";
-        assert!(system_prompt(Role::Tips, None, None, mine, "").contains(mine));
-        assert!(system_prompt(Role::Ask, None, None, mine, "").contains(mine));
-        assert!(!system_prompt(Role::Note, None, None, mine, "").contains(mine));
+        assert!(system_prompt(Role::Tips, None, None, mine, "", None).contains(mine));
+        assert!(system_prompt(Role::Ask, None, None, mine, "", None).contains(mine));
+        assert!(!system_prompt(Role::Note, None, None, mine, "", None).contains(mine));
     }
 
     #[test]
@@ -1888,4 +1992,27 @@ mod tests {
         let big = vec![("10:00".to_string(), "x".repeat(500))];
         assert!(recent_window(&big, 100).contains(&"x".repeat(500)));
     }
+
+    #[test]
+    fn projeto_de_trabalho_usa_prompts_de_sessao_e_vaga_tem_prioridade() {
+        let work = briefing::Briefing {
+            folder: "portal-credito".into(),
+            dir: PathBuf::from("/trabalho/portal-credito"),
+            files: vec!["README.md".into()],
+            text: "# Material do projeto portal-credito\nfluxo de crédito".into(),
+        };
+        let job = briefing::Briefing {
+            folder: "2026-12-11-acme-ai-engineer".into(),
+            dir: PathBuf::from("/vagas/x"),
+            files: vec![],
+            text: "material da vaga".into(),
+        };
+        let tips = system_prompt(Role::Tips, None, None, "", "", Some(&work));
+        assert!(tips.starts_with(include_str!("prompts/dicas_sessao.md").trim()));
+        assert!(tips.contains("fluxo de crédito"));
+        let both = system_prompt(Role::Tips, Some(&job), None, "", "", Some(&work));
+        assert!(both.contains("material da vaga"));
+        assert!(!both.contains("fluxo de crédito"));
+    }
+
 }

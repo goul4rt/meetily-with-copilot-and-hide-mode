@@ -9,7 +9,7 @@
   const { invoke } = tauri.core;
   const { listen } = tauri.event;
 
-  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir', 'context_root', 'note_style'];
+  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir', 'context_root', 'work_root', 'note_style'];
   const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window', 'learn_style'];
   let config = {};
   let revealed = false; // o usuário escolheu ver mesmo sem a proteção confirmada
@@ -17,6 +17,8 @@
   function setRecording(recording) {
     $('rec').textContent = recording ? 'gravando' : 'parado';
     $('rec').className = recording ? 'pill live' : 'pill';
+    $('record').textContent = recording ? '■ Parar' : '● Gravar';
+    $('record').classList.toggle('live', recording);
   }
 
   function setProtection(protection) {
@@ -54,6 +56,7 @@
     $('askHint').textContent = [
       config.ask_shortcut ? 'Responder: ' + config.ask_shortcut : '',
       config.screen_shortcut ? 'Ler a tela e responder: ' + config.screen_shortcut : '',
+      config.record_shortcut ? 'Gravar/parar: ' + config.record_shortcut : '',
     ].filter(Boolean).join(' · ');
   }
 
@@ -63,9 +66,11 @@
     $('ctxClear').hidden = !active;
     $('ctxPicker').hidden = active;
     $('ctxStatus').className = 'hint';
+    const what = active && context.source === 'projeto' ? 'Projeto' : 'Vaga';
+    const shown = active ? context.files.slice(0, 4).join(', ') + (context.files.length > 4 ? ' e mais ' + (context.files.length - 4) : '') : '';
     $('ctxStatus').textContent = active
-      ? context.folder + ' · ' + context.files.join(', ') + ' (' + Math.round(context.chars / 1000) + ' mil caracteres)'
-      : 'Conversa comum. Para ter apoio numa entrevista, busque a vaga abaixo antes de gravar.';
+      ? what + ': ' + context.folder + ' · ' + shown + ' (' + Math.round(context.chars / 1000) + ' mil caracteres)'
+      : 'Escolha a vaga (entrevista) ou o projeto (trabalho) desta conversa. Sem material, é uma conversa comum.';
     if ($('tips').classList.contains('muted')) {
       $('tips').textContent = active
         ? 'O apoio aparece aqui quando os entrevistadores fizerem uma pergunta.'
@@ -83,19 +88,22 @@
     const seq = ++listSeq;
     const list = $('ctxList');
     try {
-      const folders = await invoke('copilot_list_contexts', { query: $('ctxQuery').value });
+      const found = await invoke('copilot_list_contexts', { query: $('ctxQuery').value });
       if (seq !== listSeq) return; // chegou uma busca mais nova
-      list.replaceChildren(...folders.map((folder) => {
+      list.replaceChildren(...found.map(({ source, name }) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'ghost item';
-        button.textContent = folder;
+        const tag = document.createElement('span');
+        tag.className = 'tag ' + source;
+        tag.textContent = source === 'projeto' ? 'Projeto' : 'Vaga';
+        button.append(tag, name);
         button.addEventListener('click', () => {
-          invoke('copilot_set_context', { folder }).then(setContext).catch(contextError);
+          invoke('copilot_set_context', { folder: name, source }).then(setContext).catch(contextError);
         });
         return button;
       }));
-      if (!folders.length) list.textContent = 'Nenhuma vaga com esse nome.';
+      if (!found.length) list.textContent = 'Nada com esse nome.';
     } catch (error) {
       list.replaceChildren();
       contextError(error);
@@ -292,6 +300,10 @@
   });
 
   $('showNotch').addEventListener('click', () => invoke('copilot_show_notch').catch(() => {}));
+  $('record').addEventListener('click', () => {
+    $('record').disabled = true;
+    invoke('copilot_toggle_recording').catch(() => {}).finally(() => setTimeout(() => { $('record').disabled = false; }, 1500));
+  });
   listen('copilot-context', (event) => setContext(event.payload));
 
   $('reveal').addEventListener('click', () => {

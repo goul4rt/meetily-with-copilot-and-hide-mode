@@ -109,3 +109,11 @@ main.masked { filter: blur(14px); pointer-events: none; user-select: none; }
 .meter { flex: 1; height: 4px; margin: 0 8px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width 0.12s; }
 details > summary { cursor: pointer; }
+
+/* Material de apoio: etiqueta da origem de cada resultado. */
+.tag { display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 1px 5px; margin-right: 6px; vertical-align: 1px; }
+.tag.vaga { color: #7fb0ff; background: rgba(127, 176, 255, .14); }
+.tag.projeto { color: #6fd39b; background: rgba(111, 211, 155, .14); }
+button.ghost.rec { color: var(--bad); }
+button.ghost.rec.live { background: var(--bad); color: #fff; border-radius: 999px; }
+header #showNotch { margin-left: auto; }

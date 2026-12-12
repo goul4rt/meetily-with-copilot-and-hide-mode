@@ -16,6 +16,7 @@
   <header>
     <span id="rec" class="pill">parado</span>
     <span id="prot" class="pill">verificando captura…</span>
+    <button id="record" type="button" class="ghost rec">● Gravar</button>
     <button id="showNotch" type="button" class="ghost">Notch</button>
   </header>
 
@@ -26,6 +27,18 @@
   </div>
 
   <main id="content">
+    <section>
+      <div class="row">
+        <h2>Material de apoio</h2>
+        <button id="ctxClear" type="button" class="ghost" hidden>Trocar</button>
+      </div>
+      <p id="ctxStatus" class="hint">Escolha a vaga (entrevista) ou o projeto (trabalho) desta conversa. Sem material, é uma conversa comum.</p>
+      <div id="ctxPicker">
+        <input id="ctxQuery" type="text" spellcheck="false" autocomplete="off" placeholder="Empresa, cargo ou projeto">
+        <div id="ctxList" class="list"></div>
+      </div>
+    </section>
+
     <section>
       <div class="row">
         <h2>Preparar a sessão</h2>
@@ -58,17 +71,6 @@
       </details>
     </section>
 
-    <section>
-      <div class="row">
-        <h2>Vaga (entrevista)</h2>
-        <button id="ctxClear" type="button" class="ghost" hidden>Sair do modo entrevista</button>
-      </div>
-      <p id="ctxStatus" class="hint">Conversa comum. Para ter apoio numa entrevista, busque a vaga abaixo antes de gravar.</p>
-      <div id="ctxPicker">
-        <input id="ctxQuery" type="text" spellcheck="false" autocomplete="off" placeholder="Empresa ou cargo da vaga">
-        <div id="ctxList" class="list"></div>
-      </div>
-    </section>
 
     <section>
       <div class="row">
@@ -97,7 +99,7 @@
         <h2>Nota final</h2>
         <button id="note" type="button" class="ghost">Gerar agora</button>
       </div>
-      <p id="noteStatus" class="hint">Gerada ao parar a gravação e salva como Markdown. No modo entrevista, vira uma análise salva na pasta da vaga.</p>
+      <p id="noteStatus" class="hint">Gerada ao parar a gravação e salva como Markdown. No modo entrevista, vira uma análise salva na pasta da vaga; num projeto, fica numa subpasta com o nome dele.</p>
     </section>
 
     <section>
@@ -110,6 +112,7 @@
         <label>Intervalo das dicas, em segundos<input id="interval_secs" type="number" min="12" step="1"></label>
         <label>Pasta das notas (em branco = Documentos/Meetily Notas)<input id="notes_dir" type="text" spellcheck="false"></label>
         <label>Pasta das vagas (uma pasta por vaga; em branco = sem modo entrevista)<input id="context_root" type="text" spellcheck="false"></label>
+        <label>Pasta dos projetos de trabalho (uma pasta por projeto; só os documentos são lidos)<input id="work_root" type="text" spellcheck="false"></label>
         <label>Como eu quero as anotações (opcional)<textarea id="note_style" rows="2" placeholder="Ex.: só tópicos de uma linha; sempre liste quem falou o quê"></textarea></label>
         <label class="check"><input id="loop_enabled" type="checkbox"> Dicas automáticas durante a gravação</label>
         <label class="check"><input id="auto_note" type="checkbox"> Gerar a nota final ao parar a gravação</label>

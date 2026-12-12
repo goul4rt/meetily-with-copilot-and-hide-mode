@@ -86,3 +86,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.link { background: transparent; color: #9a9a94; padding: 4px 2px; }
 button.link:hover { color: #f2f2f0; }
 #warn p { margin: 4px 0 8px; color: #ffb4ab; }
+
+/* Gravar/parar: vermelho, cheio enquanto grava. */
+button.rec { background: transparent; color: #ff8a80; border: 1px solid rgba(255, 138, 128, .45); }
+button.rec.live { background: #ff5f57; color: #fff; border-color: #ff5f57; }
