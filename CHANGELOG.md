@@ -2,6 +2,18 @@
 
 Mudanças deste fork em relação ao [Meetily](https://github.com/Zackriya-Solutions/meetily) 0.5.0. O histórico do projeto original está nas [releases dele](https://github.com/Zackriya-Solutions/meetily/releases).
 
+## [Não lançado]
+
+### Adicionado
+
+- **Projetos de trabalho**: uma segunda pasta de material, com uma subpasta por projeto. O copiloto lê os documentos do projeto escolhido (visão geral primeiro, até 44 mil caracteres), sem código, dependências nem arquivos com cara de segredo. As notas vão para uma subpasta com o nome do projeto.
+- **Gravar/parar** pelo notch, pelo painel e com `Control+Alt+R`, sem trazer a janela principal para frente.
+
+### Mudado
+
+- Painel: o card "Material de apoio" vem primeiro e busca vagas e projetos juntos, com uma etiqueta de origem.
+- README: crédito ao Perssua como inspiração.
+
 ## [0.5.0-copiloto.1] - 2026-12-11
 
 Primeira versão pública do fork. Só macOS.

@@ -2,7 +2,9 @@
 
 > Fork pessoal do [Meetily](https://github.com/Zackriya-Solutions/meetily), sem vínculo com os autores originais. Acrescenta um **copiloto de reunião ao vivo** que fica **fora da captura de tela** no macOS. A gravação e a transcrição continuam 100% locais; só o texto vai para o LLM que você configurar.
 >
-> *Unofficial fork of Meetily that adds a live meeting copilot (tips, answers, interview and pitch prep) shown in a notch that screen sharing does not capture. macOS only. Docs in Portuguese.*
+> *Unofficial fork of Meetily that adds a live meeting copilot (tips, answers, interview and pitch prep) shown in a notch that screen sharing does not capture. An open-source take on real-time meeting copilots like Perssua, with on-device recording and transcription. macOS only. Docs in Portuguese.*
+
+**Inspirado no [Perssua](https://perssua.com/pt)**, o copiloto de IA para reuniões em tempo real do Lucas Montano: a ideia de ouvir a conversa e sugerir respostas, fatos e argumentos na hora, numa janela que só você vê. Este fork é uma alternativa **open source e gratuita** a essa ideia, com gravação e transcrição no seu Mac, feita em cima do Meetily, e não tem nenhuma ligação com o Perssua nem com o Meetily.
 
 <p align="center">
   <img src="docs/copiloto/notch-dicas.png" width="760" alt="Notch do copiloto aberto sobre uma chamada, com a pergunta, o que puxar, um cuidado e o que vale perguntar" />
@@ -18,11 +20,13 @@
 | **Resposta na hora** | `Control+Alt+Space` escreve a resposta para a última pergunta da conversa, no seu jeito de falar. |
 | **Ler a tela** | `Control+Alt+S` lê o texto da janela da frente pela **API de Acessibilidade** (sem print, sem ScreenCaptureKit) e responde em cima dele. Se houver texto selecionado, usa só a seleção. |
 | **Sessão preparada** | Antes de começar, escolha o tipo (conversa, entrevista, pitch, venda, 1:1) e conte o contexto, digitando ou ditando. O modelo forte escreve um roteiro com objetivo, objeções prováveis e checklist, e o copiloto segue esse roteiro durante a conversa. |
+| **Projetos de trabalho** | Aponte a pasta dos seus projetos (uma subpasta por cliente ou sistema). Escolha o projeto antes da reunião e o copiloto lê os documentos dele (README, ADRs, notas, diagramas em texto) para entender os termos e as decisões. Código, dependências e arquivos com cara de segredo ficam de fora. |
 | **Modo entrevista** | Aponte uma pasta com uma subpasta por vaga (descrição, currículo adaptado, histórias STAR, lições de entrevistas anteriores). As dicas usam esse material, e ao parar sai uma análise da entrevista na pasta da vaga. |
 | **Meu jeito de responder** | Um perfil em primeira pessoa aprendido das suas falas nas conversas gravadas. As respostas sugeridas seguem esse perfil. É editável. |
 | **Notas em tom pessoal** | Ao parar, sai uma nota em Markdown em primeira pessoa ("combinei", "fiquei de"), sem jargão corporativo, com a transcrição anexada. |
 | **Eu x eles** | A transcrição do copiloto marca cada trecho como `(eu)` ou `(eles)` pela energia do microfone e do áudio do sistema, antes da mixagem. Funciona melhor com fone. |
 | **Transcrição melhor em português** | VAD com pausa de 1 s (trechos com mais contexto), corte de trechos longos no ponto mais silencioso e português como idioma padrão. Recomendado: Whisper large-v3-turbo. |
+| **Gravar pelo notch** | Botão Gravar/Parar no notch e no painel, e `Control+Alt+R`, sem trazer a janela principal para frente. |
 | **Modo discreto** | Sem ícone na barra de menus e, durante a gravação, sem ícone no Dock. |
 
 <table>
@@ -34,7 +38,7 @@
 
 <p align="center">
   <img src="docs/copiloto/painel.png" width="360" alt="Painel do copiloto com a sessão de pitch preparada e o roteiro gerado" />
-  <br><sub>Painel: preparar a sessão, roteiro editável, perfil de respostas, vaga, pergunta e nota final.</sub>
+  <br><sub>Painel: material de apoio (vaga ou projeto), preparar a sessão, roteiro editável, pergunta e nota final.</sub>
 </p>
 
 Os prints usam dados fictícios. Eles foram feitos num navegador com a API do Tauri simulada, porque o notch e o painel não aparecem em capturas de tela de verdade, e essa é a ideia.
@@ -43,6 +47,7 @@ Os prints usam dados fictícios. Eles foram feitos num navegador com a API do Ta
 
 | Atalho | O que faz |
 | --- | --- |
+| `Control+Alt+R` | Inicia ou para a gravação |
 | `Control+Alt+Space` | Responde à última pergunta da conversa |
 | `Control+Alt+S` | Lê a janela da frente e responde em cima dela |
 | `Control+Alt+H` | Mostra ou esconde o notch |
@@ -85,6 +90,10 @@ vagas/
 ```
 
 Ao parar a gravação, o copiloto salva `entrevista_<data>.md` (análise) e `transcricao_entrevista_<data>.txt` na pasta da vaga.
+
+## Pasta de projetos (conversas de trabalho)
+
+Em **Configuração > Pasta dos projetos de trabalho**, aponte uma pasta com uma subpasta por projeto. O copiloto lê `.md`, `.mdx`, `.txt`, `.puml`, `.adoc` e `.rst`, começando pelos que parecem visão geral (README, contexto, arquitetura, ADR, decisões, requisitos) e pelos mais rasos, até 44 mil caracteres. Ignora `node_modules`, `.git`, builds e arquivos com `env`, `secret`, `token` ou `password` no nome. As notas dessas reuniões vão para uma subpasta com o nome do projeto dentro da pasta de notas, nunca para dentro do repositório do projeto.
 
 ## Limites conhecidos
 
