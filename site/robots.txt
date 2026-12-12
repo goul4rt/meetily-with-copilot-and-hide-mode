@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/sitemap.xml

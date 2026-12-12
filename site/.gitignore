@@ -1,0 +1,6 @@
+# Pastas da taste-skill e capturas de checagem: não vão para o site publicado
+.taste-skill/
+shots/
+chrome-*/
+*chrome-profile*/
+.chrome*/

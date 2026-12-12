@@ -6,6 +6,8 @@
 
 **Inspirado no [Perssua](https://perssua.com/pt)**, o copiloto de IA para reuniões em tempo real do Lucas Montano: a ideia de ouvir a conversa e sugerir respostas, fatos e argumentos na hora, numa janela que só você vê. Este fork é uma alternativa **open source e gratuita** a essa ideia, com gravação e transcrição no seu Mac, feita em cima do Meetily, e não tem nenhuma ligação com o Perssua nem com o Meetily.
 
+<p align="center"><a href="https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/"><b>Site do projeto</b></a> · <a href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest"><b>Baixar para macOS</b></a></p>
+
 <p align="center">
   <img src="docs/copiloto/notch-dicas.png" width="760" alt="Notch do copiloto aberto sobre uma chamada, com a pergunta, o que puxar, um cuidado e o que vale perguntar" />
 </p>
@@ -54,7 +56,11 @@ Os prints usam dados fictícios. Eles foram feitos num navegador com a API do Ta
 
 ## Como rodar
 
-Só macOS (testado no macOS 27 em Apple Silicon). Não há binário assinado: é preciso compilar.
+Só macOS (testado no macOS 27 em Apple Silicon).
+
+**Mais rápido:** baixe o `.dmg` da [última release](https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest). O app não é assinado pela Apple; depois de arrastar para Aplicativos, libere com `xattr -dr com.apple.quarantine /Applications/meetily.app`. Depois, siga o passo 4.
+
+**Compilando:**
 
 1. Pré-requisitos: Xcode Command Line Tools, `cmake` (`brew install cmake`), Node e Rust. O `rust-toolchain.toml` fixa o Rust 1.99.1.
 2. Siga a [preparação do sidecar](docs/BUILDING.md#first-run-sidecar-setup) do Meetily. O `llama-helper` só compila com:

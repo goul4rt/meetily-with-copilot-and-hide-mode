@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="pt-BR" data-type="software" data-radius="soft" data-ground="sage" data-buttons="arrow" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meetily + Copiloto: copiloto de IA para reuniões em tempo real no macOS</title>
+<meta name="description" content="Alternativa open source e gratuita ao Perssua: dicas para entrevista e reunião num notch invisível no compartilhamento de tela. Grava e transcreve no seu Mac.">
+<link rel="canonical" href="https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:site_name" content="Meetily + Copiloto">
+<meta property="og:url" content="https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/">
+<meta property="og:title" content="Meetily + Copiloto: copiloto de IA para reuniões em tempo real">
+<meta property="og:description" content="Open source e gratuito, para macOS: dicas ao vivo num notch que o compartilhamento de tela não captura. Uma alternativa ao Perssua.">
+<meta property="og:image" content="https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/share.jpg">
+<meta property="og:image:width" content="1440">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="O notch do copiloto aberto no topo da tela, com a pergunta da entrevista e as dicas">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Meetily + Copiloto: copiloto de IA para reuniões em tempo real">
+<meta name="twitter:description" content="Open source e gratuito, para macOS: dicas ao vivo num notch que o compartilhamento de tela não captura. Uma alternativa ao Perssua.">
+<meta name="twitter:image" content="https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/share.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#111111">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Meetily + Copiloto",
+  "description": "Copiloto de IA para reuniões em tempo real, open source e gratuito, para macOS. Mostra dicas num notch invisível no compartilhamento de tela; grava e transcreve no Mac. Alternativa open source ao Perssua.",
+  "operatingSystem": "macOS",
+  "applicationCategory": "BusinessApplication",
+  "softwareVersion": "0.5.0-copiloto.1",
+  "inLanguage": "pt-BR",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "url": "https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/",
+  "downloadUrl": "https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest",
+  "codeRepository": "https://github.com/goul4rt/meetily-with-copilot-and-hide-mode",
+  "image": "https://goul4rt.github.io/meetily-with-copilot-and-hide-mode/share.jpg",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "BRL" }
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #111111; --p-surface: #1c1c1c; --p-ink: #f2f2f2; --p-muted: #8f8f8f;
+  --p-accent: #a08672; --p-accent-ink: #111111; --p-action: #a08672; --p-action-ink: #111111;
+  --p-inv-bg: #f2f2f2; --p-inv-surface: #e0e0e0; --p-inv-ink: #111111; --p-inv-muted: #5c5c5c;
+  --p-inv-accent: #a08672; --p-inv-accent-ink: #111111; --p-inv-action: #a08672; --p-inv-action-ink: #111111;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.045em;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/chat/fragment.css">
+<link rel="stylesheet" href="assets/ui/checklist/fragment.css">
+<link rel="stylesheet" href="assets/ui/files/fragment.css">
+<link rel="stylesheet" href="assets/ui/notify/fragment.css">
+<link rel="stylesheet" href="assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/line-carries-colour/moment.js">
+<style>
+  /* the hero frame's ground when WebGL is not there (gradient-mesh draws over it) */
+  .hero__window { background:
+    radial-gradient(70% 90% at 18% 20%, #b9c6b0 0 30%, transparent 70%),
+    radial-gradient(60% 80% at 82% 30%, #9fb3a6 0 25%, transparent 70%),
+    linear-gradient(#cdd6c6, #a9b9a2); }
+
+  /* ---- the Mac screen in the hero and the app frame: a call behind, the notch on top (live HTML of
+     frontend/public/notch.css, at true size) ---- */
+  .scr { position: relative; background: #1d1e21; color: #f2f2f0; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 24px 48px -24px rgb(0 0 0 / .7); font: 400 13px/1.45 var(--font-text); }
+  .scr__menu { display: flex; align-items: center; gap: 18px; height: 28px; padding: 0 16px; background: rgb(255 255 255 / .06); font-size: 12px; font-weight: 500; color: #e9e9e6; }
+  .scr__menu .sp { flex: 1; }
+  .scr__menu span:last-child { color: #cfcfca; font-weight: 400; }
+  /* the hero: the notch alone hangs from the frame's top edge, as it hangs from the menu bar */
+  .hero__window { --ink: #111111; }
+  .hero__window > .ly-piece.nt { top: 0; width: min(640px, calc(100% - 48px)); }
+  @media (max-width: 639px) { .hero__window > .ly-piece.nt { top: 0; left: var(--s-4); width: calc(100% - 2 * var(--s-4)); } .hero .pill__date { display: none; } }
+  .hero--centred .hero__lead { color: var(--ink); }
+  .nt { position: absolute; z-index: 2; top: 0; left: 50%; transform: translateX(-50%); width: min(620px, 100% - 32px); background: #000; border-radius: 0 0 20px 20px; padding-bottom: 14px; }
+  .nt__head { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 18px; }
+  .nt__dot { width: 7px; height: 7px; border-radius: 50%; background: #ff5f57; flex: none; }
+  .nt__mode { color: #7fb0ff; font-size: 11px; flex: none; }
+  .nt__headline { flex: 1; min-width: 0; color: #9a9a94; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nt__headline b { color: #f2f2f0; font-weight: 400; }
+  .nt__chev { width: 7px; height: 7px; border-left: 1.5px solid #8a8a84; border-top: 1.5px solid #8a8a84; transform: rotate(45deg) translateY(2px); flex: none; }
+  .nt__body { padding: 2px 18px 0; display: grid; gap: 6px; }
+  .nt__body p { margin: 0; color: #f2f2f0; }
+  .nt__lab { font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; margin-right: 6px; }
+  .nt__lab--q { color: #7fb0ff; } .nt__lab--go { color: #6fcf97; } .nt__lab--warn { color: #ffb74d; } .nt__lab--ask { color: #c39bff; } .nt__lab--answer { color: #6fcf97; }
+  .nt__bullet { position: relative; margin-left: 12px !important; color: #dcdcd8 !important; }
+  .nt__bullet::before { content: ""; position: absolute; left: -9px; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: #6b6b66; }
+  .nt__acts { display: flex; align-items: center; gap: 10px; margin-top: 6px; white-space: nowrap; font-size: 12px; }
+  .nt__acts span { flex: none; }
+  .nt__rec { background: #ff5f57; color: #fff; border-radius: 99px; padding: 4px 11px; }
+  .nt__btn { background: #f2f2f0; color: #000; border-radius: 99px; padding: 4px 11px; }
+  .nt__link { color: #9a9a94; }
+  .nt__keys { margin-left: auto; color: #6b6b66; font-size: 11px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto !important; }
+  .nt__row { display: flex; justify-content: space-between; align-items: baseline; }
+  .nt__row span:last-child { color: #9a9a94; font-size: 12px; }
+  .nt__code { margin: 0; white-space: pre-wrap; font: 400 12px/1.5 var(--font-mono); color: #e9e9e6; }
+  @media (max-width: 639px) {
+    .scr__menu > :not(:first-child) { display: none; }
+    .nt { width: 100%; border-radius: 0 0 16px 16px; }
+    .nt__head, .nt__body { padding-inline: 14px; }
+    .hero__window .nt__bullet, .hero__window .nt__acts, .hero__window [data-step="ask"] { display: none; }
+  }
+
+  /* ---- the copilot panel (live HTML of frontend/public/copilot.css, its dark scheme) ---- */
+  .pn { --pn-bg: #1b1b1a; --pn-card: #262624; --pn-text: #ecece8; --pn-muted: #a3a39c; --pn-line: #3a3a37; --pn-accent: #7fb0ff; --pn-ok: #6fcf97; --pn-bad: #ff8a80;
+    background: var(--pn-bg); color: var(--pn-text); font: 400 13px/1.45 var(--font-text); padding: 12px; display: grid; gap: 10px; align-content: start; }
+  .pn__head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pn__pill { border: 1px solid var(--pn-line); border-radius: 99px; padding: 2px 9px; font-size: 11px; color: var(--pn-muted); }
+  .pn__pill.ok { color: var(--pn-ok); border-color: var(--pn-ok); }
+  .pn__pill.live { color: var(--pn-bad); border-color: var(--pn-bad); }
+  .pn__ghost { border: 1px solid var(--pn-accent); color: var(--pn-accent); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+  .pn__ghost.rec { background: var(--pn-bad); border-color: var(--pn-bad); color: #fff; border-radius: 99px; }
+  .pn__head .pn__ghost:last-child { margin-left: auto; }
+  .pn__sec { background: var(--pn-card); border: 1px solid var(--pn-line); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
+  .pn__h { margin: 0; font-size: 12px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--pn-muted); }
+  .pn__hint { margin: 0; font-size: 11px; color: var(--pn-muted); }
+  .pn__field { border: 1px solid var(--pn-line); border-radius: 6px; background: var(--pn-bg); padding: 6px 8px; color: var(--pn-text); overflow-wrap: anywhere; }
+  .pn__field.ph { color: var(--pn-muted); }
+  .pn__item { border: 1px solid var(--pn-accent); border-radius: 6px; padding: 2px 8px; color: var(--pn-accent); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .pn__item.on { background: rgb(127 176 255 / .16); }
+  .pn__tag { display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; border-radius: 4px; padding: 0 5px; margin-right: 6px; }
+  .pn__tag.vaga { color: #7fb0ff; background: rgb(127 176 255 / .14); }
+  .pn__tag.projeto { color: #6fd39b; background: rgb(111 211 155 / .14); }
+  .pn__chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pn__chip { padding: 2px 10px; font-size: 12px; color: var(--pn-muted); border: 1px solid var(--pn-line); border-radius: 99px; }
+  .pn__chip.on { color: var(--pn-accent); border-color: var(--pn-accent); }
+  .pn__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pn__btn { background: var(--pn-accent); color: #10233f; border-radius: 6px; padding: 5px 12px; }
+  .pn__lab { display: grid; gap: 4px; font-size: 12px; color: var(--pn-muted); }
+  .pn__check { display: flex; gap: 6px; align-items: flex-start; color: var(--pn-text); font-size: 12px; }
+  .pn__check i { flex: none; width: 13px; height: 13px; margin-top: 2px; border-radius: 3px; background: var(--pn-accent); position: relative; }
+  .pn__check i::after { content: ""; position: absolute; left: 4px; top: 1px; width: 3px; height: 7px; border: solid #10233f; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+
+  /* ---- app-frame (sections-library.md, app-frame): the panel beside the call with the notch ---- */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); overflow: hidden; }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+  .app .pn { min-height: 100%; }
+  .app .scr { border-radius: 0; box-shadow: none; min-height: 100%; }
+  .app .pn, .app .scr { background: transparent; }
+  .app .pn__sec, #privacidade .pn__sec { background: transparent; }
+  #privacidade .pn__sec { border: 0; padding: 4px; }
+  #privacidade .facts { margin-top: var(--s-2); }
+  .app .pn__item { max-width: 100%; }
+  .app .nt { position: relative; top: auto; left: auto; transform: none; margin: 0 auto; }
+  .app .scr__page { align-content: start; margin: 16px 16px 0; border-radius: 8px; background: #f4f4f1; color: #222; padding: 18px 20px; display: grid; gap: 8px; min-height: 520px; }
+  .app .scr__page b { font-size: 15px; font-weight: 500; }
+  .app .scr__page .scr__q { display: block; color: #3b3b38; }
+  .app .scr__page code { font: 400 12px/1.5 var(--font-mono); background: #e6e6e1; border-radius: 4px; padding: 1px 4px; }
+  .app .nt { width: min(560px, 100% - 32px); }
+  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app > .app__pane--list::after { display: none; }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+
+  /* ---- features 2x2: one panel height for the group ---- */
+  #recursos .panel { --p-h: 300px; }
+  /* the tablet holds the four cards in one screen (layout-v4.md section 2, the one page-CSS rule on a section) */
+  @media (min-width: 640px) and (max-width: 1023px) {
+    #recursos { --h: 1; }
+    #recursos > .wrap { display: flex; flex-direction: column; row-gap: var(--s-6); }
+    #recursos .panel { --p-h: 190px; }
+  }
+  @media (max-width: 639px) { #recursos .panel { --p-h: 160px; } #recursos .ui-chat__day { display: none; } #recursos .stage { --fade-h: 40px; } }
+
+  /* ---- the privacy split: the settings card of the panel, cut by the frame ---- */
+  #privacidade .frame--split .pn { border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 24px 48px -24px rgb(0 0 0 / .7); }
+  #privacidade .facts { margin: var(--s-5) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s-2); }
+
+
+  /* ---- the capture diagram across the wrap ---- */
+  #captura .frame { padding: 0; }
+  @media (max-width: 639px) {
+    #privacidade .frame--split { --ratio: 70%; }
+    #privacidade .pn__lab:nth-of-type(n+4), #privacidade .pn__check, #privacidade .pn__hint { display: none; }
+    .app .nt__code { display: none; }
+    .app .scr__page .scr__q { display: none; }
+  }
+</style>
+</head>
+<body>
+<!-- type: software (site-kind software; plan line 1)
+     deal: hero centred (deal.mjs --has ui), palette lunar-grey-bronze, pairing geist, radius soft, lit ground sage,
+     nav nav-centre (dealt nav-cards: its use is two to four products, this is one; nav-mega needs 6 to 12 feature pages),
+     close close-type, footer footer-dark, rhythm space (one ground; the moment's section takes the surface ground it needs),
+     buttons arrow, mark dots, effect gradient-mesh in the hero frame, card ground painterly-landscape (one group: #recursos)
+     moments: line-carries-colour in #captura (the ground changes as the line climbs: the part of the screen the call
+     does not see), one moment on a seven-section page -->
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Pular para o conteúdo</a>
+    <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>Meetily + Copiloto</a>
+    <nav class="nav__links" aria-label="Principal">
+      <div class="nav__item"><a class="nav__link" href="#painel">Painel</a></div>
+      <div class="nav__item">
+        <a class="nav__link" href="#recursos">Recursos <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">Durante a reunião</p>
+              <a href="#recursos">Resposta na hora<span>Control+Alt+Space</span></a>
+              <a href="#painel">Ler a tela<span>Control+Alt+S</span></a>
+              <a href="#captura">Fora da captura<span>Notch e painel protegidos</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">Antes e depois</p>
+              <a href="#recursos">Sessão preparada<span>Roteiro com checklist</span></a>
+              <a href="#recursos">Modo entrevista<span>Lê a pasta da vaga</span></a>
+              <a href="#recursos">Nota final<span>Markdown em primeira pessoa</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#faq">Perguntas</a></div>
+      <div class="nav__item"><a class="nav__link" href="#privacidade">Privacidade</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest">Baixar para macOS</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--centred" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text">
+      <div class="hero__c">
+        <a class="pill" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/blob/HEAD/CHANGELOG.md"><span>Versão 0.5.0-copiloto.1</span><span class="muted pill__date">11 de dezembro de 2026</span></a>
+        <h1 id="hero-h">Copiloto de IA para reuniões no Mac</h1>
+        <p class="hero__lead">Dicas em tempo real num notch que o compartilhamento de tela não captura. Open source e gratuito.</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest">Baixar para macOS<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode">Ver no GitHub</a>
+        </div>
+      </div>
+      <div class="hero__window" data-fx="gradient-mesh" data-fx-seed="7" role="img" aria-label="O notch do copiloto aberto no topo da tela durante uma entrevista técnica: a pergunta da entrevistadora, o que puxar, um cuidado e o que vale perguntar">
+        <div class="ly-piece nt" aria-hidden="true">
+            <div class="nt__head"><span class="nt__dot"></span><span class="nt__mode">Entrevista</span><span class="nt__headline">Dica de agora</span><span class="nt__chev"></span></div>
+            <div class="nt__body" data-ly-steps="900">
+              <p><span class="nt__lab nt__lab--q">Pergunta</span>como você garantiria a qualidade das respostas do agente em produção?</p>
+              <p data-step><span class="nt__lab nt__lab--go">Puxar</span>o golden set de 300 perguntas que você montou na Beta Corp e a queda de 18% para 4% de respostas erradas.</p>
+                            <p data-step><span class="nt__lab nt__lab--warn">Cuidado</span>não diga que “fez sozinho”; o time de suporte rotulou metade.</p>
+              <p data-step="ask"><span class="nt__lab nt__lab--ask">Vale perguntar</span>hoje vocês medem a qualidade das respostas de que jeito?</p>
+              <div class="nt__acts"><span class="nt__rec">Parar</span><span class="nt__btn">Responder agora</span><span class="nt__link">Ler tela</span><span class="nt__link">Atualizar</span><span class="nt__link">Painel</span><span class="nt__keys">⌃⌥R · ⌃⌥Espaço</span></div>
+            </div>
+          </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section" id="painel" aria-labelledby="painel-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 id="painel-h" class="span-5">Painel e notch na mesma chamada</h2>
+        <div class="span-6 start-7 stack-4">
+          <p>No painel, você escolhe a vaga ou o projeto da conversa. Durante a chamada, Control+Alt+S lê a janela da frente e o notch responde em cima do texto.</p>
+          <a class="link" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode#atalhos">Ver os atalhos</a>
+        </div>
+      </div>
+      <div class="ui app fill" role="img" aria-label="O painel do copiloto com a vaga da Acme escolhida, ao lado da tela da chamada, onde o notch responde a um exercício de SQL lido da janela do navegador">
+        <div class="app__pane app__pane--list" aria-hidden="true">
+          <div class="pn">
+            <div class="pn__head"><span class="pn__pill live">gravando</span><span class="pn__pill ok">fora da captura (confirmado)</span><span class="pn__ghost rec">Parar</span><span class="pn__ghost">Notch</span></div>
+            <div class="pn__sec">
+              <p class="pn__h">Material de apoio</p>
+              <p class="pn__hint">Escolha a vaga (entrevista) ou o projeto (trabalho) desta conversa. Sem material, é uma conversa comum.</p>
+              <div class="pn__field ph">Empresa, cargo ou projeto</div>
+              <div class="pn__item"><span class="pn__tag projeto">Projeto</span>portal-credito</div>
+              <div class="pn__item"><span class="pn__tag projeto">Projeto</span>app-faturamento</div>
+              <div class="pn__item on"><span class="pn__tag vaga">Vaga</span>2026-12-10-acme-ai-engineer</div>
+              <div class="pn__item"><span class="pn__tag vaga">Vaga</span>2026-12-04-beta-corp-backend-senior</div>
+            </div>
+            <div class="pn__sec">
+              <div class="pn__row"><p class="pn__h">Preparar a sessão</p><span class="pn__ghost">Limpar</span></div>
+              <div class="pn__chips"><span class="pn__chip">Conversa</span><span class="pn__chip on">Entrevista</span><span class="pn__chip">Pitch</span><span class="pn__chip">Venda</span><span class="pn__chip">1:1</span></div>
+              <div class="pn__field">Entrevista técnica com a Ana, da Acme, para a vaga de AI engineer.</div>
+              <div class="pn__row"><span class="pn__ghost">Ditar</span><span class="pn__btn">Preparar roteiro</span></div>
+              <p class="pn__hint">Roteiro pronto: o copiloto vai seguir ele nesta conversa.</p>
+            </div>
+            <div class="pn__sec">
+              <div class="pn__row"><p class="pn__h">Dicas ao vivo</p><span class="pn__ghost">Atualizar agora</span></div>
+              <p class="pn__hint">Pergunta: como você garantiria a qualidade das respostas do agente em produção?</p>
+            </div>
+            <div class="pn__sec">
+              <div class="pn__row"><p class="pn__h">Nota final</p><span class="pn__ghost">Gerar agora</span></div>
+              <p class="pn__hint">Gerada ao parar a gravação e salva como Markdown. No modo entrevista, vira uma análise salva na pasta da vaga.</p>
+            </div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open" aria-hidden="true">
+          <div class="scr">
+            <div class="scr__menu"><span>Navegador</span><span>Arquivo</span><span>Editar</span><span class="sp"></span><span>Sex. 11 de dez. 14:09</span></div>
+            <div class="nt">
+              <div class="nt__head"><span class="nt__dot"></span><span class="nt__mode">Entrevista</span><span class="nt__headline"><b>Tela lida</b> · Navegador · 1840 caracteres</span><span class="nt__chev"></span></div>
+              <div class="nt__body">
+                <div class="nt__row"><span class="nt__lab nt__lab--answer">Resposta</span><span>fechar</span></div>
+                <p>O exercício pede o top 3 de clientes por receita em cada mês.</p>
+                <p>Fala assim: “Eu agruparia por mês e cliente, somaria a receita e usaria uma window function para ranquear dentro de cada mês.”</p>
+<pre class="nt__code">SELECT mes, cliente, receita FROM (
+  SELECT date_trunc('month', pago_em) AS mes,
+         cliente_id AS cliente,
+         SUM(valor) AS receita,
+         ROW_NUMBER() OVER (PARTITION BY date_trunc('month', pago_em)
+           ORDER BY SUM(valor) DESC) AS pos
+  FROM pagamentos GROUP BY 1, 2
+) t WHERE pos &lt;= 3;</pre>
+                <p>Se perguntarem de empate: troque ROW_NUMBER por DENSE_RANK.</p>
+              </div>
+            </div>
+            <div class="scr__page"><b>Exercício 2 · SQL</b><span class="scr__q">A tabela <code>pagamentos</code> tem <code>cliente_id</code>, <code>valor</code> e <code>pago_em</code>. Liste os 3 clientes com maior receita em cada mês.</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section g2" id="recursos" aria-labelledby="recursos-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="recursos-h">O copiloto na reunião. <span class="muted">E antes e depois dela.</span></h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-6 m-nolift">
+            <h3>Responde à última pergunta</h3>
+            <p>Control+Alt+Space escreve a resposta no seu jeito de falar.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="21" data-fx-palette='{"bg":"#a3b0b6","accent":"#c49a6c"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62,"drift":0}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:48px;--ay-sm:16px" data-ui-loop>
+                <div class="ui ui-panel ui-chat" data-ui="chat">
+                  <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">Copiloto</div><span class="ui-chat__online">Ao vivo</span><span class="ui-spacer"></span></div>
+                  <div class="ui-chat__body">
+                    <div class="ui-chat__day">Entrevista, 14:04</div>
+                    <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">(eles) E como você mediu isso no dia a dia?</span></div>
+                    <div class="ui-msg ui-msg--bot" data-chat-a>
+                      <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
+                      <span class="ui-msg__col">
+                        <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <span class="ui-chat__answer">Eu rodava o golden set de <b>300 perguntas</b> a cada mudança. Foi assim que vi as erradas caírem de 18% para 4%.</span>
+                        <span class="ui-chat__srcs"><span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>Meu jeito de responder</span></span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="ui-chat__input"><span class="ui-chat__ph">Em branco: a última pergunta</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+                </div>
+              </div></div>
+            </div>
+          </article>
+          <article class="card card--row card--open span-6 m-nolift">
+            <h3>Prepara o roteiro da sessão</h3>
+            <p>O modelo forte escreve objetivo, objeções prováveis e checklist.</p>
+            <div class="panel" data-fx="painterly-landscape" data-fx-seed="34" data-fx-palette='{"bg":"#d9ccb7","surface":"#e9e0d2","ink":"#2a2622","accent":"#a8794a"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62,"drift":0}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:360px;--ax:max(24px, 50% - 180px);--ay:calc(100% - 200px);--ay-sm:calc(100% - 180px)">
+                <div class="ui ui-panel ui-checks" data-ui="checklist">
+                  <div class="ui-checks__head"><div class="ui-title">Roteiro · Entrevista</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>3 de 5</div></div>
+                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.6"></i></div>
+                  <ul class="ui-checks__list">
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Objetivo da conversa</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Do outro lado: Ana, da Acme</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Objeções prováveis</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Cuidados</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Checklist antes de desligar</span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-6 m-nolift">
+          <h3>Lê a pasta da vaga</h3>
+          <p>Descrição, currículo adaptado e histórias STAR entram nas dicas.</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="47" data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62,"drift":0}'>
+            <div class="stage stage--fade-br"><div class="at-corner wide" style="--w:680px;--ax:32px;--ay:40px">
+              <div class="ui ui-files" data-ui="files" data-reading="Lendo {n} de {total}">
+                <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>6 arquivos lidos</span></div>
+                <ul class="ui-files__grid">
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">job_description.md</span><span class="ui-file__kind">A vaga</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="json" src="assets/icons/json.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">adapted_data.json</span><span class="ui-file__kind">Currículo</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">stretch.md</span><span class="ui-file__kind">Pontos esticados</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">interview_prep.md</span><span class="ui-file__kind">Preparação</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">_index.md</span><span class="ui-file__kind">Histórias STAR</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                  <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="24" height="24" loading="lazy" decoding="async"></span><span class="ui-file__name">_licoes_entrevistas.md</span><span class="ui-file__kind">Lições</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                </ul>
+              </div>
+            </div></div>
+          </div>
+        </article>
+        <article class="card card--row card--open span-6 m-nolift">
+          <h3>Escreve a nota ao parar</h3>
+          <p>Uma nota em Markdown, em primeira pessoa, com a transcrição anexada.</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="58" data-fx-palette='{"bg":"#cdd6c6","surface":"#dce3d6","ink":"#262d24","accent":"#6c8e63"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62,"drift":0}'>
+            <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:calc(100% - 180px);--ay-sm:calc(100% - 180px)">
+              <div class="ui ui-notify" data-ui="notify">
+                <ul class="ui-notify__list" data-notify-list>
+                  <li class="ui-note"><span class="ui-agent ui-note__av" aria-hidden="true"></span><span class="ui-note__text"><span class="ui-note__title">Nota salva<time>agora</time></span><span class="ui-note__body">entrevista_2026-12-11.md, na pasta da vaga</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Abrir</span></li>
+                  <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Transcrição anexada<time>agora</time></span><span class="ui-note__body">transcricao_entrevista_2026-12-11.txt</span></span></li>
+                  <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Perfil atualizado<time>agora</time></span><span class="ui-note__body">Meu jeito de responder</span></span></li>
+                </ul>
+              </div>
+            </div></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="captura" aria-labelledby="captura-h" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}'>
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="captura-h">Invisível no compartilhamento de tela</h2>
+        <p>O notch e o painel nascem marcados como não capturáveis. O app confere no WindowServer e, se o macOS não confirmar, esconde o conteúdo.</p>
+      </div>
+      <div class="frame fill">
+        <div class="dg" data-diagram><script type="application/json">{"layout":"lanes","size":"band","alt":"O notch e o painel passam pelo WindowServer, que os marca como não capturáveis: o screencapture e o ScreenCaptureKit não os veem, e sem a confirmação do sistema o conteúdo fica oculto.","input":{"label":"Notch","icon":"ui:panel-top","sub":"e o painel"},"core":{"label":"WindowServer","icon":"ui:shield-check","sub":"kCGWindowSharingState"},"lanes":[{"label":"Print","icon":"ui:camera-off","done":true,"sub":"screencapture não vê"},{"label":"Compartilhar","icon":"ui:monitor-off","done":true,"sub":"ScreenCaptureKit não vê"},{"label":"Oculto","icon":"ui:eye-off","done":true,"sub":"sem confirmação"}]}</script></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-5">
+          <h2 id="faq-h">Alternativa open source ao Perssua</h2>
+          <p class="t-lead">Este projeto é inspirado no <a href="https://perssua.com/pt">Perssua</a>, o copiloto de IA para reuniões em tempo real do Lucas Montano. É uma alternativa open source e gratuita a ele, feita em cima do Meetily, sem nenhuma ligação com o Perssua nem com o Meetily.</p>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item"><h3>Quanto custa?</h3><p>Nada: o código é aberto, sob licença MIT. Só o LLM que você escolher pode cobrar.</p></div>
+          <div class="faq__item"><h3>Funciona no Windows ou no Linux?</h3><p>Não. Só macOS, testado no macOS 27 em Apple Silicon.</p></div>
+          <div class="faq__item"><h3>O notch some em qualquer app de chamada?</h3><p>O macOS não garante isso para todo app. Teste no Zoom, no Meet ou no Teams que você usa.</p></div>
+          <div class="faq__item"><h3>Preciso de uma conta na OpenAI?</h3><p>Não. Serve qualquer endpoint compatível com a API da OpenAI, como um LiteLLM na frente do modelo que você escolher.</p></div>
+          <div class="faq__item"><h3>Que permissões o macOS pede?</h3><p>Microfone e áudio do sistema para gravar, e Acessibilidade só para ler a tela.</p></div>
+          <div class="faq__item"><h3>Posso usar em entrevistas e provas?</h3><p>Avise que a conversa está sendo gravada e respeite as regras de entrevistas e provas, que muitas vezes proíbem ajuda externa.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="privacidade" aria-labelledby="privacidade-h">
+    <div class="wrap">
+      <div class="grid fill">
+        <div class="span-5 stack-5">
+          <h2 id="privacidade-h">Grava e transcreve no Mac</h2>
+          <p class="t-lead">Microfone e áudio do sistema viram texto no próprio Mac. Só o texto vai para o LLM que você configurar, em qualquer endpoint compatível com a API da OpenAI.</p>
+          <ul class="facts">
+            <li>O áudio nunca sai da máquina.</li>
+            <li>A configuração fica em copilot.json, com permissão 600.</li>
+          </ul>
+          <a class="link" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode#como-rodar">Ver como configurar</a>
+        </div>
+        <div class="frame frame--split span-6 start-7" role="img" aria-label="A configuração do copiloto: o endpoint compatível com a API da OpenAI, a chave, o modelo rápido, o modelo forte e o intervalo de 45 segundos entre as dicas">
+          <div class="stage stage--fade-b"><div class="at-rise fit to-edge" style="--fit-max:480px;--ax:48px;--ay:48px;--ay-sm:24px" aria-hidden="true">
+            <div class="pn">
+              <div class="pn__sec">
+                <p class="pn__h">Configuração</p>
+                <div class="pn__lab">Endpoint compatível com OpenAI<span class="pn__field">http://localhost:4000/v1</span></div>
+                <div class="pn__lab">Chave de API (opcional)<span class="pn__field">••••••••••••</span></div>
+                <div class="pn__lab">Modelo rápido (dicas e perguntas)<span class="pn__field">rapido</span></div>
+                <div class="pn__lab">Modelo forte (nota final)<span class="pn__field">forte</span></div>
+                <div class="pn__lab">Intervalo das dicas, em segundos<span class="pn__field">45</span></div>
+                <div class="pn__check"><i></i>Dicas automáticas durante a gravação</div>
+                <div class="pn__check"><i></i>Gerar a nota final ao parar a gravação</div>
+                <div class="pn__check"><i></i>Modo discreto: sem ícone na barra de menus e, enquanto grava, sem ícone no Dock</div>
+                <p class="pn__hint">Com provedor de nuvem, o texto da transcrição sai da máquina; o áudio nunca sai.</p>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer closing footer--dark ground-inverse g2m" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--type">
+      <div class="section-head">
+        <h2 id="close-h">Copiloto de reunião grátis para macOS</h2>
+        <p>Licença MIT. Para Macs com Apple Silicon.</p>
+      </div>
+      <a class="btn btn--primary btn--xl btn--wide" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest">Baixar para macOS<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>Meetily + Copiloto</a>
+          <p class="footer__lede">Fork do Meetily com copiloto ao vivo.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>Produto</h3><ul><li><a href="#painel">Painel</a></li><li><a href="#recursos">Recursos</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Proteção</h3><ul><li><a href="#captura">Captura</a></li><li><a href="#privacidade">Privacidade</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Ajuda</h3><ul><li><a href="#faq">Perguntas</a></li><li><a href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/issues">Issues no GitHub</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Código</h3><ul><li><a href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/blob/HEAD/LICENSE.md">Licença MIT</a></li><li><a href="https://github.com/Zackriya-Solutions/meetily">Meetily original</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Meetily + Copiloto, fork não oficial do Meetily</span>
+        <div class="socials"></div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<nav class="actionbar" aria-label="Ações rápidas">
+  <a class="btn btn--primary" href="https://github.com/goul4rt/meetily-with-copilot-and-hide-mode/releases/latest">Baixar para macOS</a>
+</nav>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/diagrams/mount.js"></script>
+</body>
+</html>
