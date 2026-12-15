@@ -11,8 +11,7 @@ html, body {
 #island {
   position: absolute;
   top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
   width: 340px;
   height: 34px;
   background: #000;
@@ -49,8 +48,8 @@ html, body {
 #body {
   box-sizing: border-box;
   padding: 2px 18px 14px;
-  /* Baixo o bastante para não cobrir o rosto de quem está na chamada; o resto rola. */
-  max-height: 340px;
+  /* Alto o bastante para ler explicação e código sem aperto; o resto rola. */
+  max-height: 640px;
   overflow-y: auto;
   -webkit-user-select: text;
   user-select: text;
@@ -67,7 +66,30 @@ html, body {
 .label.ask { color: #c39bff; }
 .label.answer { color: #6fcf97; }
 #answerBox { border-bottom: 1px solid #262624; padding-bottom: 8px; margin-bottom: 4px; }
-#answer { white-space: pre-wrap; font-size: 14px; line-height: 1.45; margin-top: 4px; }
+#answer { white-space: normal; font-size: 13.5px; line-height: 1.5; margin-top: 6px; max-height: 540px; overflow-y: auto; }
+#answer .md-h { font-weight: 600; color: #fff; margin: 10px 0 4px; font-size: 13.5px; }
+#answer .md-p { margin: 5px 0; color: #e4e4e0; }
+#answer .md-li { margin: 3px 0 3px 14px; position: relative; color: #dcdcd8; }
+#answer .md-li::before { content: ""; position: absolute; left: -10px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: #7fb0ff; }
+#answer .md-ol { margin: 4px 0 4px 2px; color: #e4e4e0; }
+#answer .md-num { color: #7fb0ff; font-weight: 600; margin-right: 6px; }
+#answer strong { color: #fff; font-weight: 600; }
+#answer code.inline {
+  background: #1e1e1c; color: #a8d1ff; padding: 1px 5px; border-radius: 4px;
+  font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#answer .code-wrap { margin: 8px 0; border-radius: 8px; overflow: hidden; background: #161615; border: 1px solid #262624; }
+#answer .code-lang {
+  font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase;
+  letter-spacing: 0.05em; color: #8a8a84; padding: 5px 12px 4px; border-bottom: 1px solid #222220; background: #1c1c1a;
+}
+#answer pre.code {
+  white-space: pre; overflow-x: auto; margin: 0; padding: 10px 12px;
+  background: transparent; color: #f0f0ec; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#copyCode { margin-left: auto; margin-right: 8px; }
+/* Copiloto de código ligado. */
+button.link.on { color: #6fcf97; }
 .row { display: flex; align-items: center; justify-content: space-between; }
 #actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 #actions button { white-space: nowrap; flex: none; }
@@ -90,3 +112,65 @@ button.link:hover { color: #f2f2f0; }
 /* Gravar/parar: vermelho, cheio enquanto grava. */
 button.rec { background: transparent; color: #ff8a80; border: 1px solid rgba(255, 138, 128, .45); }
 button.rec.live { background: #ff5f57; color: #fff; border-color: #ff5f57; }
+
+/* Diagrama arquitetural inline (estilo Archify). */
+.arch-card {
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid #262932;
+  background: #0d0e11;
+  overflow: hidden;
+}
+.arch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #14161b;
+  border-bottom: 1px solid #232630;
+}
+.arch-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e6e9f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-tools { display: flex; gap: 6px; flex: none; }
+.arch-btn {
+  background: #1d2028;
+  color: #c9d1e0;
+  border: 1px solid #2e3340;
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.arch-btn:hover { color: #fff; border-color: #7fb0ff; }
+.arch-canvas {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 8px;
+  background: #0b0c0e;
+}
+.arch-svg { display: block; max-width: none; height: auto; }
+.arch-node.dim, .arch-edge.dim { opacity: 0.22; transition: opacity 0.15s; }
+.arch-node.hi .arch-node-box { stroke: #7fb0ff !important; stroke-width: 2 !important; }
+.arch-edge.hi-edge path { stroke: #7fb0ff !important; stroke-width: 2.2 !important; }
+.arch-detail {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: #a8b0c0;
+  background: #14161b;
+  border-top: 1px solid #232630;
+  line-height: 1.4;
+}
+.arch-detail strong { color: #f2f4f8; }
+.arch-pending {
+  padding: 14px 12px;
+  font-size: 12px;
+  color: #8f98aa;
+  text-align: center;
+}

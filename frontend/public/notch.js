@@ -6,8 +6,8 @@
   const { invoke } = tauri.core;
   const { listen } = tauri.event;
 
-  // Fechado é estreito: a faixa de cima cobre a barra de menus e bloqueia clique ali.
-  const WIDTH = { closed: 340, open: 520 };
+  // Fechado é estreito; aberto no canto esquerdo dá folga para ler explicação e código.
+  const WIDTH = { closed: 340, open: 640 };
   const HEADER = 34;
   const LABELS = [
     [/^(pergunta|question)$/i, 'q'],
@@ -31,6 +31,7 @@
     answerBusy: false,
     showAnswer: false,
     status: '',
+    watch: false,       // copiloto de código olhando a tela
   };
   let statusTimer = 0;
 
@@ -118,13 +119,135 @@
     }
   }
 
+  // Texto com blocos ```lang ... ``` (o último pode estar aberto durante o streaming).
+  function splitCode(text) {
+    const parts = [];
+    const re = /```([A-Za-z0-9_+#.-]*)[ \t]*\n?([\s\S]*?)(?:```|$)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parts.push({ code: false, text: text.slice(last, m.index) });
+      parts.push({ code: true, lang: (m[1] || '').trim(), text: m[2].replace(/\n$/, '') });
+      last = re.lastIndex;
+      if (m[0].length === 0) break;
+    }
+    if (last < text.length) parts.push({ code: false, text: text.slice(last) });
+    return parts;
+  }
+
+  // Renderiza **negrito** e `código inline` só via DOM (sem innerHTML).
+  function appendInline(parent, text) {
+    const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      if (tok.startsWith('`')) {
+        const code = document.createElement('code');
+        code.className = 'inline';
+        code.textContent = tok.slice(1, -1);
+        parent.append(code);
+      } else {
+        const strong = document.createElement('strong');
+        strong.textContent = tok.slice(2, -2);
+        parent.append(strong);
+      }
+      last = re.lastIndex;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function appendMarkdownBlock(box, text) {
+    text.split('\n').forEach((raw) => {
+      const line = raw.trim();
+      if (!line) return;
+      const heading = line.match(/^#{1,4}\s+(.*)$/);
+      const bullet = line.match(/^[-*•]\s+(.*)$/);
+      const ordered = line.match(/^(\d+\.)\s+(.*)$/);
+      const el = document.createElement('div');
+      if (heading) {
+        el.className = 'md-h';
+        appendInline(el, heading[1]);
+      } else if (bullet) {
+        el.className = 'md-li';
+        appendInline(el, bullet[1]);
+      } else if (ordered) {
+        el.className = 'md-ol';
+        const num = document.createElement('span');
+        num.className = 'md-num';
+        num.textContent = ordered[1];
+        el.append(num);
+        appendInline(el, ordered[2]);
+      } else {
+        el.className = 'md-p';
+        appendInline(el, line);
+      }
+      box.append(el);
+    });
+  }
+
+  let answerCode = '';
+  let lastAnswerRenderKey = '';
+  function renderAnswer(text) {
+    const key = (text || '') + '|' + (state.answerBusy ? '1' : '0');
+    if (key === lastAnswerRenderKey) return;
+    lastAnswerRenderKey = key;
+    const box = $('answer');
+    box.replaceChildren();
+    const parts = splitCode(text || '…');
+    answerCode = parts
+      .filter((p) => p.code && (p.lang || '').toLowerCase() !== 'arch')
+      .map((p) => p.text)
+      .join('\n\n');
+    parts.forEach((p) => {
+      if (p.code && (p.lang || '').toLowerCase() === 'arch' && window.MeetilyArch) {
+        const widget = window.MeetilyArch.renderWidget(p.text, {
+          done: !state.answerBusy,
+          onCopySvg: (svgMarkup) => {
+            navigator.clipboard.writeText(svgMarkup)
+              .then(() => setStatus('SVG copiado', 3000))
+              .catch(() => setStatus('Não consegui copiar o SVG', 5000))
+              .finally(layout);
+          },
+          onSaveHtml: (title, html) => {
+            invoke('copilot_save_diagram', { title, html })
+              .then((path) => setStatus('Diagrama salvo · ' + path.split('/').pop(), 12000))
+              .catch((err) => setStatus('Diagrama: ' + err, 12000))
+              .finally(layout);
+          },
+        });
+        box.append(widget);
+      } else if (p.code) {
+        const wrap = document.createElement('div');
+        wrap.className = 'code-wrap';
+        if (p.lang) {
+          const lang = document.createElement('div');
+          lang.className = 'code-lang';
+          lang.textContent = p.lang;
+          wrap.append(lang);
+        }
+        const pre = document.createElement('pre');
+        pre.className = 'code';
+        pre.textContent = p.text;
+        wrap.append(pre);
+        box.append(wrap);
+      } else if (p.text.trim()) {
+        appendMarkdownBlock(box, p.text);
+      }
+    });
+    $('copyCode').hidden = !answerCode;
+  }
+
   function renderBody() {
     $('record').textContent = state.recording ? '■ Parar' : '● Gravar';
+    $('watch').textContent = state.watch ? 'Código: on' : 'Código: off';
+    $('watch').classList.toggle('on', state.watch);
     $('record').classList.toggle('live', state.recording);
     $('warn').hidden = !hidden();
     const show = !hidden();
     $('answerBox').hidden = !(show && state.showAnswer && (state.answer || state.answerBusy));
-    $('answer').textContent = state.answer || '…';
+    renderAnswer(state.answer);
     $('tips').hidden = !show;
     if (show) renderTips(state.tips || (state.recording ? 'Nada por agora. As dicas aparecem aqui.' : 'Comece a gravar para receber dicas.'));
     $('actions').hidden = !show;
@@ -217,12 +340,23 @@
         state.open = true;
         flash();
       }
+    } else if (p.text) {
+      // Streaming ao vivo: mostra assim que chegam os primeiros tokens úteis,
+      // sem esperar o ===RESUMO=== invisível terminar.
+      const trimmed = p.text.trim();
+      const maybeNothing = /^(nada|nothing)/i.test(trimmed) && trimmed.length < 24;
+      if (trimmed.length >= 6 && !maybeNothing && !nothing(trimmed)) {
+        state.tips = p.text;
+        state.stale = false;
+        state.open = true;
+      }
     }
     layout();
   });
 
   listen('copilot-answer', (event) => {
     const p = event.payload;
+    if (p.source === 'code') setStatus('', 0);
     state.answerBusy = !p.done;
     state.showAnswer = true;
     state.open = true;
@@ -253,6 +387,10 @@
     $('ask').disabled = true;
     invoke('copilot_ask', { question: null, context: null }).catch(() => {}).finally(() => { $('ask').disabled = false; });
   });
+  $('arch').addEventListener('click', () => {
+    $('arch').disabled = true;
+    invoke('copilot_arch', { question: null, context: null }).catch(() => {}).finally(() => { $('arch').disabled = false; });
+  });
   $('refresh').addEventListener('click', () => {
     state.tipsBusy = true;
     layout();
@@ -277,8 +415,52 @@
     else if (p.chars) setStatus((p.selection ? 'Seleção lida' : 'Tela lida') + ' · ' + (p.app || 'app') + ' · ' + p.chars + ' caracteres', 8000);
   });
 
+  listen('copilot-notch-scroll', (event) => {
+    const p = event.payload || {};
+    const dx = p.dx || 0;
+    const dy = p.dy || 0;
+    if ((!dx && !dy) || !state.open) return;
+    if (dy) {
+      const ans = $('answer');
+      const body = $('body');
+      const target = (!$('answerBox').hidden && ans.scrollHeight > ans.clientHeight) ? ans : body;
+      target.scrollBy({ top: dy, behavior: 'smooth' });
+    }
+    if (dx) {
+      document.querySelectorAll('#answer pre.code').forEach((pre) => {
+        pre.scrollBy({ left: dx, behavior: 'smooth' });
+      });
+    }
+  });
+
+  listen('copilot-watch', (event) => {
+    const p = event.payload || {};
+    state.watch = !!p.on;
+    if (p.error) setStatus('Código: ' + p.error, 15000);
+    else if (p.busy) setStatus(p.source && p.source !== 'texto' ? 'Olhando a tela (' + p.source + ')…' : 'Olhando a tela…', 0);
+    else if (p.idle) setStatus('', 0);
+    else if (p.answered) setStatus('', 0);
+    else setStatus(state.watch ? 'Copiloto de código ligado' : 'Copiloto de código desligado', 4000);
+    layout();
+  });
+  $('watch').addEventListener('click', () => {
+    invoke('copilot_watch', { on: !state.watch }).catch((error) => { setStatus(String(error), 10000); layout(); });
+  });
+  $('printCode').addEventListener('click', () => {
+    $('printCode').disabled = true;
+    invoke('copilot_watch_print').catch((error) => { setStatus(String(error), 12000); layout(); }).finally(() => { $('printCode').disabled = false; });
+  });
+  $('copyCode').addEventListener('click', () => {
+    if (!answerCode) return;
+    navigator.clipboard.writeText(answerCode)
+      .then(() => setStatus('Código copiado', 3000))
+      .catch(() => setStatus('Não consegui copiar', 5000))
+      .finally(layout);
+  });
+
   invoke('copilot_get_state').then((s) => {
     state.recording = s.recording;
+    state.watch = !!s.watch;
     state.context = s.context;
     state.mode = s.mode;
     state.top = s.notch_top || 0;

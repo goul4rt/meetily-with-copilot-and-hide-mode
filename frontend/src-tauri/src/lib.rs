@@ -962,6 +962,8 @@ pub fn run() {
             copilot::copilot_show_panel,
             copilot::copilot_tips_now,
             copilot::copilot_ask,
+            copilot::copilot_arch,
+            copilot::copilot_save_diagram,
             copilot::copilot_final_note,
             copilot::copilot_set_main_protection,
             copilot::copilot_list_contexts,
@@ -979,6 +981,8 @@ pub fn run() {
             copilot::copilot_read_screen,
             copilot::copilot_clear_screen,
             copilot::copilot_toggle_recording,
+            copilot::watch::copilot_watch,
+            copilot::watch::copilot_watch_print,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

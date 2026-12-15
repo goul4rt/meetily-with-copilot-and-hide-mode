@@ -9,8 +9,8 @@
   const { invoke } = tauri.core;
   const { listen } = tauri.event;
 
-  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'notes_dir', 'context_root', 'work_root', 'note_style'];
-  const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window', 'learn_style'];
+  const textFields = ['endpoint', 'api_key', 'fast_model', 'strong_model', 'watch_fallback_models', 'notes_dir', 'context_root', 'work_root', 'note_style'];
+  const checkFields = ['loop_enabled', 'auto_note', 'protect_main_window', 'learn_style', 'middle_click_print'];
   let config = {};
   let revealed = false; // o usuário escolheu ver mesmo sem a proteção confirmada
 
@@ -43,9 +43,47 @@
     if (payload.error) {
       el.textContent = payload.error;
       el.className = 'out error';
+    } else if (id === 'answer' && payload.text && /```arch\b/i.test(payload.text) && window.MeetilyArch) {
+      renderRichAnswer(el, payload.text, !!payload.done);
+      el.className = 'out';
     } else {
       el.textContent = payload.text || emptyText;
       el.className = payload.text ? 'out' : 'out muted';
+    }
+  }
+
+  function renderRichAnswer(el, text, done) {
+    el.replaceChildren();
+    const re = /```arch[ \t]*\n?([\s\S]*?)(?:```|$)/gi;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) {
+        const pre = document.createElement('div');
+        pre.textContent = text.slice(last, m.index).trim();
+        if (pre.textContent) el.append(pre);
+      }
+      const widget = window.MeetilyArch.renderWidget(m[1], {
+        done,
+        onCopySvg: (svgMarkup) => {
+          navigator.clipboard.writeText(svgMarkup)
+            .then(() => { $('askHint').textContent = 'SVG copiado para a área de transferência.'; })
+            .catch(() => { $('askHint').textContent = 'Não consegui copiar o SVG.'; });
+        },
+        onSaveHtml: (title, html) => {
+          invoke('copilot_save_diagram', { title, html })
+            .then((path) => { $('askHint').textContent = 'Diagrama salvo em ' + path; })
+            .catch((err) => { $('askHint').textContent = String(err); });
+        },
+      });
+      el.append(widget);
+      last = re.lastIndex;
+      if (m[0].length === 0) break;
+    }
+    if (last < text.length) {
+      const tail = document.createElement('div');
+      tail.textContent = text.slice(last).trim();
+      if (tail.textContent) el.append(tail);
     }
   }
 
@@ -53,9 +91,11 @@
     textFields.forEach((key) => { $(key).value = config[key] || ''; });
     checkFields.forEach((key) => { $(key).checked = !!config[key]; });
     $('interval_secs').value = config.interval_secs || 45;
+    $('watch_interval_secs').value = config.watch_interval_secs || 20;
     $('askHint').textContent = [
-      config.ask_shortcut ? 'Responder: ' + config.ask_shortcut : '',
-      config.screen_shortcut ? 'Ler a tela e responder: ' + config.screen_shortcut : '',
+      'Responder: CapsLock+Espaço',
+      config.print_shortcut ? 'Print código: ' + config.print_shortcut + ' ou clique do scroll' : 'Print código: clique do scroll',
+      'Auto código: CapsLock+=',
       config.record_shortcut ? 'Gravar/parar: ' + config.record_shortcut : '',
     ].filter(Boolean).join(' · ');
   }
@@ -165,8 +205,8 @@
     if (!state.context && config.context_root) listContexts();
     setRecording(state.recording);
     setProtection(state.protection);
-    if (state.tips) setOutput('tips', { text: state.tips });
-    if (state.answer) setOutput('answer', { text: state.answer });
+    if (state.tips) setOutput('tips', { text: state.tips, done: true });
+    if (state.answer) setOutput('answer', { text: state.answer, done: true });
     if (state.note_path) $('noteStatus').textContent = 'Salva em ' + state.note_path;
   }
 
@@ -175,7 +215,10 @@
   listen('copilot-tips', (event) => setOutput('tips', event.payload, 'Pensando…'));
   listen('copilot-answer', (event) => {
     setOutput('answer', event.payload, 'Pensando…');
-    if (event.payload.done) $('ask').disabled = false;
+    if (event.payload.done) {
+      $('ask').disabled = false;
+      $('askArch').disabled = false;
+    }
   });
   listen('copilot-note', (event) => {
     const payload = event.payload;
@@ -319,10 +362,20 @@
 
   $('ask').addEventListener('click', () => {
     $('ask').disabled = true;
+    $('askArch').disabled = true;
     invoke('copilot_ask', {
       question: $('question').value || null,
       context: $('context').value || null,
-    }).catch(() => {}).finally(() => { $('ask').disabled = false; });
+    }).catch(() => {}).finally(() => { $('ask').disabled = false; $('askArch').disabled = false; });
+  });
+
+  $('askArch').addEventListener('click', () => {
+    $('ask').disabled = true;
+    $('askArch').disabled = true;
+    invoke('copilot_arch', {
+      question: $('question').value || null,
+      context: $('context').value || null,
+    }).catch(() => {}).finally(() => { $('ask').disabled = false; $('askArch').disabled = false; });
   });
 
   $('note').addEventListener('click', () => {
@@ -335,6 +388,7 @@
     textFields.forEach((key) => { next[key] = $(key).value.trim(); });
     checkFields.forEach((key) => { next[key] = $(key).checked; });
     next.interval_secs = Math.max(12, parseInt($('interval_secs').value, 10) || 45);
+    next.watch_interval_secs = Math.max(8, parseInt($('watch_interval_secs').value, 10) || 20);
     const status = $('saveStatus');
     try {
       const mainChanged = next.protect_main_window !== config.protect_main_window;

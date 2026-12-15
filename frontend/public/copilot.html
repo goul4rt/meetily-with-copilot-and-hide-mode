@@ -88,10 +88,13 @@
         <textarea id="context" rows="3" placeholder="Cole aqui o que o modelo precisa saber (opcional)"></textarea>
       </details>
       <div class="row">
-        <button id="ask" type="button">Perguntar</button>
+        <div class="btn-group">
+          <button id="ask" type="button">Perguntar</button>
+          <button id="askArch" type="button" class="ghost">Fluxo arquitetural</button>
+        </div>
         <span id="askHint" class="hint"></span>
       </div>
-      <pre id="answer" class="out" hidden></pre>
+      <div id="answer" class="out" hidden></div>
     </section>
 
     <section>
@@ -110,10 +113,13 @@
         <label>Modelo rápido (dicas e perguntas)<input id="fast_model" type="text" spellcheck="false"></label>
         <label>Modelo forte (nota final)<input id="strong_model" type="text" spellcheck="false"></label>
         <label>Intervalo das dicas, em segundos<input id="interval_secs" type="number" min="12" step="1"></label>
+        <label>Copiloto de código: olhar a tela a cada N segundos (só chama o modelo se a tela mudou)<input id="watch_interval_secs" type="number" min="8" step="1"></label>
+        <label>Modelos alternativos de fallback (separados por vírgula)<input id="watch_fallback_models" type="text" spellcheck="false" placeholder="claude-sonnet, codigo, geral"></label>
         <label>Pasta das notas (em branco = Documentos/Meetily Notas)<input id="notes_dir" type="text" spellcheck="false"></label>
         <label>Pasta das vagas (uma pasta por vaga; em branco = sem modo entrevista)<input id="context_root" type="text" spellcheck="false"></label>
         <label>Pasta dos projetos de trabalho (uma pasta por projeto; só os documentos são lidos)<input id="work_root" type="text" spellcheck="false"></label>
         <label>Como eu quero as anotações (opcional)<textarea id="note_style" rows="2" placeholder="Ex.: só tópicos de uma linha; sempre liste quem falou o quê"></textarea></label>
+        <label class="check"><input id="middle_click_print" type="checkbox"> Clique do scroll (botão do meio) tira print para código na hora</label>
         <label class="check"><input id="loop_enabled" type="checkbox"> Dicas automáticas durante a gravação</label>
         <label class="check"><input id="auto_note" type="checkbox"> Gerar a nota final ao parar a gravação</label>
         <label class="check"><input id="learn_style" type="checkbox"> Atualizar "meu jeito de responder" ao fim de cada conversa</label>
@@ -128,6 +134,7 @@
     </section>
   </main>
 
+  <script src="arch.js"></script>
   <script src="copilot.js"></script>
 </body>
 </html>

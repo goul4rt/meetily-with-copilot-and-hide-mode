@@ -1,6 +1,6 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName": "meetily",
+    "productName": "Nightly",
     "version": "0.5.0",
     "identifier": "com.meetily.ai",
     "build": {
@@ -12,7 +12,7 @@
     "app": {
         "windows": [
             {
-                "title": "meetily",
+                "title": "Nightly",
                 "width": 1100,
                 "height": 700,
                 "preventOverflow": true,
@@ -98,7 +98,7 @@
         "shortDescription": "Privacy-first AI meeting note taker",
         "longDescription": "Meetily Community Edition is a free, open-source AI meeting assistant. Record meetings, transcribe audio locally and create AI summaries using local models or a provider you choose. Your recordings and transcripts stay on your device.",
         "category": "Productivity",
-        "publisher": "Meetily",
+        "publisher": "Nightly",
         "homepage": "https://meetily.ai",
         "targets": [
             "deb",

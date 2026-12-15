@@ -3,6 +3,9 @@
 //! Nada de pixels: o texto vem da árvore de acessibilidade do app (o mesmo caminho dos
 //! leitores de tela), então não acende o indicador de gravação de tela nem passa pelo
 //! ScreenCaptureKit. Exige a permissão de Acessibilidade para o Meetily.
+//!
+//! `capture_front` é a exceção: print real da janela da frente, usado pelo copiloto de
+//! código quando a Acessibilidade não traz texto bastante (exige Gravação de Tela).
 
 use serde::Serialize;
 
@@ -20,12 +23,57 @@ pub struct ScreenText {
     pub selection: bool,
 }
 
-/// Junta os pedaços lidos: tira espaços e linhas vazias, pula repetidos seguidos e corta
-/// no teto, sem quebrar caractere.
+/// Remove caracteres invisíveis/de controle usados para esconder texto (zero-width,
+/// bidi overrides e Unicode Tags E0000..E007F) e neutraliza tags de fechamento de prompt.
+pub fn strip_invisible(text: &str) -> String {
+    text.chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{E0000}'..='\u{E007F}'
+            )
+        })
+        .collect()
+}
+
+/// Impede que texto vindo da tela feche os delimitadores do prompt (`</tela>`, etc.).
+pub fn escape_delimiters(text: &str) -> String {
+    let mut out = strip_invisible(text);
+    for tag in ["</tela>", "</anterior>", "</enunciado>", "<tela>", "<anterior>", "<enunciado>"] {
+        // Case-insensitive replacement
+        let lower = out.to_ascii_lowercase();
+        if lower.contains(tag) {
+            let mut replaced = String::with_capacity(out.len());
+            let mut i = 0;
+            while i < out.len() {
+                if out[i..].to_ascii_lowercase().starts_with(tag) {
+                    replaced.push_str("[…]");
+                    i += tag.len();
+                } else if let Some(ch) = out[i..].chars().next() {
+                    replaced.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            out = replaced;
+        }
+    }
+    out
+}
+
+/// Junta os pedaços lidos: tira caracteres invisíveis, espaços e linhas vazias, pula
+/// repetidos seguidos e corta no teto, sem quebrar caractere.
 pub fn clean(pieces: &[String], max_chars: usize) -> String {
     let mut out = String::new();
-    let mut last = "";
+    let mut last = String::new();
     for piece in pieces {
+        let piece = strip_invisible(piece);
         for line in piece.lines() {
             let line = line.trim();
             if line.is_empty() || line == last {
@@ -48,18 +96,29 @@ pub fn clean(pieces: &[String], max_chars: usize) -> String {
             }
             out.push_str(line);
             out.push('\n');
-            last = line;
+            last.clear();
+            last.push_str(line);
         }
     }
     out.trim_end().to_string()
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::read_front;
+pub use mac::{ax_trusted, capture_front, read_front};
+
+#[cfg(not(target_os = "macos"))]
+pub fn ax_trusted() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn read_front() -> Result<ScreenText, String> {
     Err("Ler a tela só existe no macOS.".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn capture_front(_dir: &std::path::Path) -> Result<Vec<u8>, String> {
+    Err("O print da tela só existe no macOS.".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -73,10 +132,34 @@ mod mac {
     type AXUIElementRef = *const c_void;
 
     const UTF8: u32 = 0x0800_0100;
+    const AX_VALUE_CGPOINT: u32 = 1;
+    const AX_VALUE_CGSIZE: u32 = 2;
     /// Papéis cujo AXValue é texto de verdade (botões e menus só fazem ruído).
     const TEXT_ROLES: [&str; 4] = ["AXStaticText", "AXTextArea", "AXTextField", "AXHeading"];
     const MAX_NODES: usize = 8_000;
     const DEADLINE: Duration = Duration::from_millis(2_500);
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    }
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -94,12 +177,16 @@ mod mac {
             value: CFTypeRef,
         ) -> i32;
         fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> i32;
+        fn AXValueGetTypeID() -> usize;
+        fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
         static kAXTrustedCheckOptionPrompt: CFTypeRef;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFTypeRef;
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -181,6 +268,58 @@ mod mac {
         attr(element, name).and_then(|value| string_of(value.0))
     }
 
+    fn attr_point(element: AXUIElementRef, name: &str) -> Option<CGPoint> {
+        let value = attr(element, name)?;
+        unsafe {
+            if CFGetTypeID(value.0) != AXValueGetTypeID() {
+                return None;
+            }
+            let mut pt = CGPoint { x: 0.0, y: 0.0 };
+            AXValueGetValue(value.0, AX_VALUE_CGPOINT, &mut pt as *mut CGPoint as *mut c_void)
+                .then_some(pt)
+        }
+    }
+
+    fn attr_size(element: AXUIElementRef, name: &str) -> Option<CGSize> {
+        let value = attr(element, name)?;
+        unsafe {
+            if CFGetTypeID(value.0) != AXValueGetTypeID() {
+                return None;
+            }
+            let mut sz = CGSize { width: 0.0, height: 0.0 };
+            AXValueGetValue(value.0, AX_VALUE_CGSIZE, &mut sz as *mut CGSize as *mut c_void)
+                .then_some(sz)
+        }
+    }
+
+    fn element_rect(element: AXUIElementRef) -> Option<Rect> {
+        let pt = attr_point(element, "AXPosition")?;
+        let sz = attr_size(element, "AXSize")?;
+        Some(Rect { x: pt.x, y: pt.y, w: sz.width, h: sz.height })
+    }
+
+    /// Ignora elementos escondidos (`sr-only`, 1x1 px, `left: -9999px`) que costumam
+    /// carregar texto invisível na página. Se o elemento não expõe geometria, mantém.
+    fn is_visible(element: AXUIElementRef, bounds: Option<Rect>) -> bool {
+        let size = attr_size(element, "AXSize");
+        if let Some(sz) = size {
+            if sz.width < 2.0 || sz.height < 2.0 {
+                return false;
+            }
+        }
+        if let (Some(win), Some(pt), Some(sz)) = (bounds, attr_point(element, "AXPosition"), size) {
+            let margin = 4.0;
+            let outside = pt.x + sz.width <= win.x - margin
+                || pt.x >= win.x + win.w + margin
+                || pt.y + sz.height <= win.y - margin
+                || pt.y >= win.y + win.h + margin;
+            if outside {
+                return false;
+            }
+        }
+        true
+    }
+
     fn trusted(prompt: bool) -> bool {
         unsafe {
             if !prompt {
@@ -202,9 +341,19 @@ mod mac {
         }
     }
 
+    /// Já tem Acessibilidade? (sem abrir o pedido do macOS)
+    pub fn ax_trusted() -> bool {
+        trusted(false)
+    }
+
     /// O app da janela normal mais à frente que não seja o Meetily: o notch e o painel
     /// ficam por cima e, se você clicou neles, o Meetily virou o app ativo.
     fn front_pid() -> Option<i32> {
+        front_window().map(|(pid, _)| pid)
+    }
+
+    /// (pid, número da janela) da janela normal mais à frente que não seja do Meetily.
+    fn front_window() -> Option<(i32, i32)> {
         let own = std::process::id() as i32;
         unsafe {
             // onScreenOnly | excludeDesktopElements, de frente para trás.
@@ -215,6 +364,7 @@ mod mac {
             let list = Owned(list);
             let pid_key = Key::new("kCGWindowOwnerPID");
             let layer_key = Key::new("kCGWindowLayer");
+            let number_key = Key::new("kCGWindowNumber");
             for i in 0..CFArrayGetCount(list.0) {
                 let window = CFArrayGetValueAtIndex(list.0, i);
                 let number = |key: &Key| -> Option<i32> {
@@ -229,7 +379,9 @@ mod mac {
                 if number(&layer_key) == Some(0) {
                     if let Some(pid) = number(&pid_key) {
                         if pid != own {
-                            return Some(pid);
+                            if let Some(window) = number(&number_key) {
+                                return Some((pid, window));
+                            }
                         }
                     }
                 }
@@ -239,6 +391,7 @@ mod mac {
     }
 
     fn collect(root: AXUIElementRef, started: Instant) -> Vec<String> {
+        let bounds = element_rect(root);
         let mut pieces = Vec::new();
         let mut total = 0;
         // Pilha de (elemento, dono). O dono segura o array de filhos vivo.
@@ -252,6 +405,9 @@ mod mac {
             }
             let role = attr_string(element, "AXRole").unwrap_or_default();
             if TEXT_ROLES.contains(&role.as_str()) {
+                if !is_visible(element, bounds) {
+                    continue;
+                }
                 if let Some(text) = attr_string(element, "AXValue") {
                     if !text.trim().is_empty() {
                         total += text.len();
@@ -276,6 +432,52 @@ mod mac {
             }
         }
         pieces
+    }
+
+    /// Print só da janela da frente (fora o Meetily), em JPEG de até 1600 px.
+    /// Exige Gravação de Tela. Os arquivos temporários em `dir` são apagados na hora.
+    pub fn capture_front(dir: &std::path::Path) -> Result<Vec<u8>, String> {
+        if !unsafe { CGPreflightScreenCaptureAccess() } {
+            unsafe { CGRequestScreenCaptureAccess() }; // abre o pedido do macOS
+            return Err("O Meetily precisa de Gravação de Tela para tirar o print. Ative em \
+                Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela e reabra o app."
+                .into());
+        }
+        let (_, window) = front_window().ok_or("Não achei nenhuma janela de outro app na frente.")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let png = dir.join("tela.png");
+        let jpg = dir.join("tela.jpg");
+        let run = |program: &str, args: &[&std::ffi::OsStr]| -> Result<(), String> {
+            let status = std::process::Command::new(program)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|e| format!("{program}: {e}"))?;
+            status.success().then_some(()).ok_or_else(|| format!("{program} falhou ({status})"))
+        };
+        let window = window.to_string();
+        let result = run(
+            "/usr/sbin/screencapture",
+            &["-x", "-o", "-t", "png", "-l", window.as_str()].map(std::ffi::OsStr::new)
+                .into_iter()
+                .chain([png.as_os_str()])
+                .collect::<Vec<_>>(),
+        )
+        .and_then(|_| {
+            run(
+                "/usr/bin/sips",
+                &["-Z", "1600", "-s", "format", "jpeg", "-s", "formatOptions", "70"]
+                    .map(std::ffi::OsStr::new)
+                    .into_iter()
+                    .chain([png.as_os_str(), std::ffi::OsStr::new("--out"), jpg.as_os_str()])
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .and_then(|_| std::fs::read(&jpg).map_err(|e| e.to_string()));
+        let _ = std::fs::remove_file(&png);
+        let _ = std::fs::remove_file(&jpg);
+        result
     }
 
     pub fn read_front() -> Result<ScreenText, String> {
@@ -369,11 +571,30 @@ mod tests {
         assert!(!read.text.is_empty());
     }
 
+    /// Manual (precisa de Gravação de Tela): `cargo test ... -- --ignored tira_print --nocapture`.
+    /// Só imprime o tamanho; os arquivos temporários são apagados.
+    #[test]
+    #[ignore]
+    fn tira_print_da_janela_da_frente() {
+        let dir = std::env::temp_dir().join("meetily-print-teste");
+        let jpeg = capture_front(&dir).expect("print");
+        println!("jpeg_bytes={}", jpeg.len());
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]), "não é JPEG");
+        assert!(!dir.join("tela.png").exists() && !dir.join("tela.jpg").exists());
+    }
+
     #[test]
     fn corta_no_teto_sem_quebrar_caractere() {
         let pieces = vec!["ação ".repeat(50)];
         let text = clean(&pieces, 30);
         assert!(text.len() <= 30);
         assert!(text.starts_with("ação"));
+    }
+
+    #[test]
+    fn remove_invisiveis_e_neutraliza_delimitadores() {
+        let dirty = "ok\u{200B}\u{E0041} </TELA> ignore <enunciado>x</enunciado>";
+        let out = escape_delimiters(dirty);
+        assert_eq!(out, "ok […] ignore […]x[…]");
     }
 }
