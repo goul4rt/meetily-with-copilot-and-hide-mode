@@ -8,49 +8,81 @@ use super::platform;
 /// List all available audio devices on the system
 pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
     info!("🎙️ list_audio_devices: start");
-    #[cfg(not(target_os = "linux"))]
-    let host = cpal::default_host();
 
-    // Platform-specific device enumeration
-    #[allow(unused_mut)]
-    let mut devices = {
-        #[cfg(target_os = "windows")]
-        {
-            platform::configure_windows_audio(&host)?
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            info!("🎙️ list_audio_devices: calling configure_linux_audio");
-            let result = linux_device_query(|| platform::configure_linux_audio(&cpal::default_host())).await?;
-            info!("🎙️ list_audio_devices: configure_linux_audio returned {} device(s)", result.len());
-            result
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            platform::configure_macos_audio(&host)?
-        }
-    };
-    info!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
-
-    // Add any additional devices from the default host.
-    //
-    // On Linux this is intentionally disabled: configure_linux_audio() already
-    // provides every useful device (PulseAudio/PipeWire sources and sinks, or a
-    // filtered ALSA fallback). This block would otherwise re-inject all raw ALSA
-    // PCM names as Output devices, polluting the "System Audio" picker with
-    // entries like hdmi:, front:, sysdefault:, etc.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        use super::configuration::DeviceType;
+        // Offload synchronous Core Audio / cpal enumeration off the Tokio async
+        // worker pool so slow HAL queries never stall audio stream polling.
+        tokio::task::spawn_blocking(list_macos_audio_devices_blocking)
+            .await
+            .map_err(|e| anyhow::anyhow!("macOS audio device enumeration task failed: {}", e))?
+    }
 
-        if let Ok(other_devices) = host.devices() {
-            for device in other_devices {
-                if let Ok(name) = device.name() {
-                    if !devices.iter().any(|d| d.name == name) {
-                        devices.push(AudioDevice::new(name, DeviceType::Output));
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(not(target_os = "linux"))]
+        let host = cpal::default_host();
+
+        // Platform-specific device enumeration
+        #[allow(unused_mut)]
+        let mut devices = {
+            #[cfg(target_os = "windows")]
+            {
+                platform::configure_windows_audio(&host)?
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                info!("🎙️ list_audio_devices: calling configure_linux_audio");
+                let result = linux_device_query(|| platform::configure_linux_audio(&cpal::default_host())).await?;
+                info!("🎙️ list_audio_devices: configure_linux_audio returned {} device(s)", result.len());
+                result
+            }
+        };
+        info!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
+
+        // Add any additional devices from the default host.
+        //
+        // On Linux this is intentionally disabled: configure_linux_audio() already
+        // provides every useful device (PulseAudio/PipeWire sources and sinks, or a
+        // filtered ALSA fallback). This block would otherwise re-inject all raw ALSA
+        // PCM names as Output devices, polluting the "System Audio" picker with
+        // entries like hdmi:, front:, sysdefault:, etc.
+        #[cfg(not(target_os = "linux"))]
+        {
+            use super::configuration::DeviceType;
+
+            if let Ok(other_devices) = host.devices() {
+                for device in other_devices {
+                    if let Ok(name) = device.name() {
+                        if !devices.iter().any(|d| d.name == name) {
+                            devices.push(AudioDevice::new(name, DeviceType::Output));
+                        }
                     }
+                }
+            }
+        }
+
+        Ok(devices)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn list_macos_audio_devices_blocking() -> Result<Vec<AudioDevice>> {
+    use super::configuration::DeviceType;
+
+    let host = cpal::default_host();
+    let mut devices = platform::configure_macos_audio(&host)?;
+    info!(
+        "🎙️ list_audio_devices: platform enumeration done, {} device(s) so far",
+        devices.len()
+    );
+
+    if let Ok(other_devices) = host.devices() {
+        for device in other_devices {
+            if let Ok(name) = device.name() {
+                if !devices.iter().any(|d| d.name == name) {
+                    devices.push(AudioDevice::new(name, DeviceType::Output));
                 }
             }
         }

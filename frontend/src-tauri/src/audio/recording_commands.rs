@@ -536,10 +536,22 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     }
     // Set up error callback
     let app_for_error = app.clone();
+    let session_for_error = manager.get_state().clone();
     manager.set_error_callback(move |error| {
         let _ = app_for_error.emit("recording-error", error.user_message());
         #[cfg(target_os = "linux")]
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
+        #[cfg(target_os = "macos")]
+        if matches!(error, super::recording_state::AudioError::DeviceDisconnected) {
+            if let Some(mic) = session_for_error.get_microphone_device() {
+                let app_clone = app_for_error.clone();
+                let session_clone = session_for_error.clone();
+                let mic_name = mic.name.clone();
+                tauri::async_runtime::spawn(async move {
+                    trigger_mic_fallback_to_default(app_clone, mic_name, session_clone, true).await;
+                });
+            }
+        }
     });
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
@@ -750,10 +762,22 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     }
     // Set up error callback
     let app_for_error = app.clone();
+    let session_for_error = manager.get_state().clone();
     manager.set_error_callback(move |error| {
         let _ = app_for_error.emit("recording-error", error.user_message());
         #[cfg(target_os = "linux")]
         let _ = app_for_error.emit("linux-audio-notice", serde_json::json!({"error": true, "message": error.user_message()}));
+        #[cfg(target_os = "macos")]
+        if matches!(error, super::recording_state::AudioError::DeviceDisconnected) {
+            if let Some(mic) = session_for_error.get_microphone_device() {
+                let app_clone = app_for_error.clone();
+                let session_clone = session_for_error.clone();
+                let mic_name = mic.name.clone();
+                tauri::async_runtime::spawn(async move {
+                    trigger_mic_fallback_to_default(app_clone, mic_name, session_clone, true).await;
+                });
+            }
+        }
     });
 
     // Start recording with specified devices and auto_save setting
@@ -1745,7 +1769,7 @@ fn spawn_device_event_processor<R: Runtime>(
                         let app_clone = app.clone();
                         let session = session.clone();
                         tokio::spawn(async move {
-                            trigger_mic_fallback_to_default(app_clone, name, session).await;
+                            trigger_mic_fallback_to_default(app_clone, name, session, false).await;
                         });
                     }
                 }
@@ -1944,7 +1968,7 @@ async fn repair_linux_stream<R: Runtime>(
         if expected_device.is_some() || (!working && linux_device_query(super::capture::list_pulse_sources).await
             .is_ok_and(|sources| !sources.iter().any(|source| source.source_name == device.name)))
         {
-            trigger_mic_fallback_to_default(app.clone(), device.name.clone(), session.clone()).await;
+            trigger_mic_fallback_to_default(app.clone(), device.name.clone(), session.clone(), false).await;
         }
         return;
     }
@@ -1981,15 +2005,36 @@ async fn repair_linux_stream<R: Runtime>(
     }
 }
 
-/// Disconnect fallback: swap the active mic to the system default input
-/// device. Triggered from the background device event processor after the
-/// device monitor's polling threshold (3 × 2s) fires `DeviceDisconnected`
-/// for the active microphone.
+/// Decide which input device name to open after a mic disconnect/glitch.
 ///
-/// `disconnected_name` is the device that just died. We keep it to detect
-/// the edge case where macOS hasn't yet updated the system default input
-/// away from the dead device — we wait and retry in that case rather than
-/// swapping back to the same broken device.
+/// - If the system default moved to a different device, always switch to it.
+/// - If the system default is still `disconnected_name`:
+///   - When `allow_same_device_reopen` is true (stream-level USB glitch where
+///     the device re-enumerated almost immediately), reopen `disconnected_name`.
+///   - When false (`device_monitor` confirmed the device vanished), return `None`
+///     so the caller aborts instead of reopening a dead device.
+fn select_mic_recovery_target(
+    disconnected_name: &str,
+    default_after_retry: &str,
+    allow_same_device_reopen: bool,
+) -> Option<String> {
+    if default_after_retry != disconnected_name {
+        Some(default_after_retry.to_string())
+    } else if allow_same_device_reopen {
+        Some(disconnected_name.to_string())
+    } else {
+        None
+    }
+}
+
+/// Disconnect fallback / recovery: swap the active mic to the system default
+/// input device (or reopen the same device after a transient USB stream glitch
+/// when `allow_same_device_reopen` is true).
+///
+/// `disconnected_name` is the device whose stream just died. We keep it to
+/// detect the edge case where macOS hasn't yet updated the system default input
+/// away from a permanently-unplugged device, or where a USB mic glitched and
+/// immediately re-enumerated as the default.
 ///
 /// This function takes the MIC_SWAP_IN_PROGRESS guard itself; the caller
 /// must NOT already hold it. If a swap is somehow already running this
@@ -1998,6 +2043,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
     app: AppHandle<R>,
     disconnected_name: String,
     session: Arc<super::RecordingState>,
+    allow_same_device_reopen: bool,
 ) {
     if !session_live(&session) {
         info!(
@@ -2079,12 +2125,18 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 
     // Query the current system default input. If it still reports the
     // disconnected device, back off once more and re-query — this handles
-    // the edge case where the OS hasn't propagated the change yet.
+    // both the edge case where the OS hasn't propagated a disconnect yet and
+    // transient USB glitches where the mic re-enumerates in < 1s.
     #[cfg(target_os = "linux")]
     let fallback = linux_default_device(true).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    let fallback = tokio::task::spawn_blocking(default_input_device)
+        .await
+        .map_err(|e| anyhow::anyhow!("default_input_device task failed: {}", e))
+        .and_then(|res| res);
+    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
     let fallback = default_input_device();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !session_live(&session) { return; }
     let fallback_name = match fallback {
         Ok(dev) => dev.name,
@@ -2121,34 +2173,49 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         }
         #[cfg(target_os = "linux")]
         let fallback = linux_default_device(true).await;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let fallback = tokio::task::spawn_blocking(default_input_device)
+            .await
+            .map_err(|e| anyhow::anyhow!("default_input_device retry task failed: {}", e))
+            .and_then(|res| res);
+        #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
         let fallback = default_input_device();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !session_live(&session) { return; }
         match fallback {
-            Ok(dev) if dev.name != disconnected_name => dev.name,
-            Ok(dev) => {
-                error!(
-                    "[MIC_FALLBACK] Default input still '{}' after retry — aborting fallback",
-                    dev.name
-                );
-                let _ = app.emit(
-                    "mic-swap-failed",
-                    serde_json::json!({
-                        "error": "System default input still reports disconnected device after retry",
-                        "device_name": disconnected_name,
-                        "device_label": super::devices::device_label(&disconnected_name),
-                    }),
-                );
-                let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
-                if n == MAX_MIC_FALLBACK_ATTEMPTS {
-                    let _ = app.emit(
-                        "mic-recovery-exhausted",
-                        serde_json::json!({ "device_name": disconnected_name, "device_label": super::devices::device_label(&disconnected_name) }),
-                    );
+            Ok(dev) => match select_mic_recovery_target(&disconnected_name, &dev.name, allow_same_device_reopen) {
+                Some(target) => {
+                    if target == disconnected_name {
+                        info!(
+                            "[MIC_FALLBACK] '{}' re-enumerated as default input after transient stream error — reopening stream",
+                            target
+                        );
+                    }
+                    target
                 }
-                return;
-            }
+                None => {
+                    error!(
+                        "[MIC_FALLBACK] Default input still '{}' after retry — aborting fallback",
+                        dev.name
+                    );
+                    let _ = app.emit(
+                        "mic-swap-failed",
+                        serde_json::json!({
+                            "error": "System default input still reports disconnected device after retry",
+                            "device_name": disconnected_name,
+                            "device_label": super::devices::device_label(&disconnected_name),
+                        }),
+                    );
+                    let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                        let _ = app.emit(
+                            "mic-recovery-exhausted",
+                            serde_json::json!({ "device_name": disconnected_name, "device_label": super::devices::device_label(&disconnected_name) }),
+                        );
+                    }
+                    return;
+                }
+            },
             Err(e) => {
                 error!("[MIC_FALLBACK] Failed to re-query default input device: {}", e);
                 let _ = app.emit(
@@ -2334,6 +2401,30 @@ mod device_resolution_tests {
     fn empty_requested_id_follows_the_default() {
         let device = choose_system(Some("  "), || Ok(output("def"))).expect("default output");
         assert_eq!(device.name, "def");
+    }
+
+    #[test]
+    fn mic_recovery_target_switches_when_default_changed() {
+        assert_eq!(
+            select_mic_recovery_target("fifine Microphone", "MacBook Air Microphone", false),
+            Some("MacBook Air Microphone".to_string())
+        );
+        assert_eq!(
+            select_mic_recovery_target("fifine Microphone", "MacBook Air Microphone", true),
+            Some("MacBook Air Microphone".to_string())
+        );
+    }
+
+    #[test]
+    fn mic_recovery_target_reopens_same_device_only_for_transient_stream_glitch() {
+        assert_eq!(
+            select_mic_recovery_target("fifine Microphone", "fifine Microphone", true),
+            Some("fifine Microphone".to_string())
+        );
+        assert_eq!(
+            select_mic_recovery_target("fifine Microphone", "fifine Microphone", false),
+            None
+        );
     }
 }
 

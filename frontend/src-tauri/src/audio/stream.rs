@@ -244,37 +244,45 @@ impl AudioStream {
         );
 
         // Spawn task to process Core Audio stream samples
-        // The stream needs to be polled continuously to produce samples
+        // Drain in batches so we avoid 48k async polls/sec and stay responsive under load.
         let device_name = device.name.clone();
+        let state_for_task = state.clone();
         info!("🔊 Stream: Spawning tokio task to poll Core Audio stream...");
         let task = tokio::spawn({
             let capture = capture.clone();
             let mut stream = core_stream;
 
             async move {
-                use futures_util::StreamExt;
-
-                let mut buffer = Vec::new();
-                let mut frame_count = 0;
-                let frames_per_chunk = 1024; // Process in chunks of 1024 samples
+                let frames_per_chunk = 1024;
+                let mut buffer = Vec::with_capacity(frames_per_chunk);
+                let mut read_buf = vec![0.0f32; frames_per_chunk];
+                let mut last_drop_log = std::time::Instant::now();
 
                 info!("✅ Stream: Core Audio processing task started for {}", device_name);
 
-                let mut _sample_count = 0u64;
-                while let Some(sample) = stream.next().await {
-                    _sample_count += 1;
-                    // if _sample_count % 48000 == 0 {
-                    //     info!("📊 Stream: Received {} samples from Core Audio stream", _sample_count);
-                    // }
+                loop {
+                    let needed = frames_per_chunk - buffer.len();
+                    let read = stream.next_chunk(&mut read_buf[..needed]).await;
+                    if read == 0 {
+                        break;
+                    }
 
-                    buffer.push(sample);
-                    frame_count += 1;
+                    buffer.extend_from_slice(&read_buf[..read]);
 
-                    // Process when we have enough samples
-                    if frame_count >= frames_per_chunk {
+                    if buffer.len() >= frames_per_chunk {
                         capture.process_audio_data(&buffer);
                         buffer.clear();
-                        frame_count = 0;
+                    }
+
+                    if last_drop_log.elapsed() >= std::time::Duration::from_secs(5) {
+                        let (dropped_samples, drop_events) = stream.take_drop_stats();
+                        if dropped_samples > 0 {
+                            warn!(
+                                "Core Audio ring buffer pressure on {}: dropped {} samples across {} callbacks (stream kept alive)",
+                                device_name, dropped_samples, drop_events
+                            );
+                        }
+                        last_drop_log = std::time::Instant::now();
                     }
                 }
 
@@ -283,7 +291,23 @@ impl AudioStream {
                     capture.process_audio_data(&buffer);
                 }
 
-                info!("⚠️ Stream: Core Audio processing task ended for {}", device_name);
+                let (dropped_samples, drop_events) = stream.take_drop_stats();
+                if dropped_samples > 0 {
+                    warn!(
+                        "Core Audio final drop summary on {}: {} samples across {} callbacks",
+                        device_name, dropped_samples, drop_events
+                    );
+                }
+
+                if state_for_task.is_recording() {
+                    error!(
+                        "⚠️ Stream: Core Audio processing task ended unexpectedly while recording for {}",
+                        device_name
+                    );
+                    state_for_task.report_error(super::recording_state::AudioError::StreamFailed);
+                } else {
+                    info!("⚠️ Stream: Core Audio processing task ended for {}", device_name);
+                }
             }
         });
 

@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "macos")]
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use anyhow::Result;
@@ -12,6 +12,11 @@ use ringbuf::{
     HeapCons, HeapProd, HeapRb,
 };
 use log::{error, info, warn};
+
+/// Ring buffer capacity in f32 samples (~10.9s at 48kHz, ~2 MB).
+/// Sized generously so transient OS/scheduler/CoreAudio stalls never drop audio.
+#[cfg(target_os = "macos")]
+const CORE_AUDIO_RING_BUFFER_SAMPLES: usize = 1024 * 512;
 
 #[cfg(target_os = "macos")]
 use cidre::{arc, av, cat, cf, core_audio as ca, os};
@@ -47,7 +52,8 @@ struct AudioContext {
     producer: HeapProd<f32>,
     waker_state: Arc<Mutex<WakerState>>,
     current_sample_rate: Arc<AtomicU32>,
-    consecutive_drops: Arc<AtomicU32>,
+    dropped_samples: Arc<AtomicU64>,
+    drop_events: Arc<AtomicU64>,
     should_terminate: Arc<AtomicBool>,
 }
 
@@ -258,8 +264,7 @@ impl CoreAudioCapture {
         info!("✅ CoreAudio: Tap audio format: {} Hz, {} channels", asbd.sample_rate, asbd.channels_per_frame);
 
         // Create ring buffer for lock-free audio transfer
-        let buffer_size = 1024 * 128; // 128KB buffer
-        let rb = HeapRb::<f32>::new(buffer_size);
+        let rb = HeapRb::<f32>::new(CORE_AUDIO_RING_BUFFER_SAMPLES);
         let (producer, consumer) = rb.split();
 
         let waker_state = Arc::new(Mutex::new(WakerState {
@@ -275,7 +280,8 @@ impl CoreAudioCapture {
             producer,
             waker_state: waker_state.clone(),
             current_sample_rate: current_sample_rate.clone(),
-            consecutive_drops: Arc::new(AtomicU32::new(0)),
+            dropped_samples: Arc::new(AtomicU64::new(0)),
+            drop_events: Arc::new(AtomicU64::new(0)),
             should_terminate: Arc::new(AtomicBool::new(false)),
         });
 
@@ -295,40 +301,59 @@ impl CoreAudioCapture {
     }
 }
 
-/// Process audio data from the IO proc callback
+/// Push samples from the real-time callback into a ring buffer without ever
+/// blocking or permanently terminating the stream on transient backpressure.
 #[cfg(target_os = "macos")]
-fn process_audio_data(ctx: &mut AudioContext, data: &[f32]) {
-    // Push raw samples directly to ring buffer
-    // Let the pipeline handle all gain adjustments (post-mix 3x gain + mic normalization)
-    let buffer_size = data.len();
-    let pushed = ctx.producer.push_slice(data);
+fn push_samples_nonblocking(
+    producer: &mut HeapProd<f32>,
+    waker_state: &Mutex<WakerState>,
+    dropped_samples: &AtomicU64,
+    drop_events: &AtomicU64,
+    data: &[f32],
+) -> usize {
+    let pushed = producer.push_slice(data);
 
-    if pushed < buffer_size {
-        let consecutive = ctx.consecutive_drops.fetch_add(1, Ordering::AcqRel) + 1;
-
-        if consecutive > 10 {
-            ctx.should_terminate.store(true, Ordering::Release);
-            return;
-        }
-    } else {
-        ctx.consecutive_drops.store(0, Ordering::Release);
+    if pushed < data.len() {
+        let lost = (data.len() - pushed) as u64;
+        dropped_samples.fetch_add(lost, Ordering::Relaxed);
+        drop_events.fetch_add(1, Ordering::Relaxed);
     }
 
     if pushed > 0 {
-        let should_wake = {
-            let mut waker_state = ctx.waker_state.lock().unwrap();
-            if !waker_state.has_data {
-                waker_state.has_data = true;
-                waker_state.waker.take()
-            } else {
-                None
+        // Never block the Core Audio real-time IO proc on a contended mutex.
+        // If the consumer holds `waker_state`, it is in the middle of
+        // registering its waker and will re-check the ring buffer immediately
+        // after releasing the lock, so no wakeup can be lost.
+        if let Ok(mut ws) = waker_state.try_lock() {
+            if !ws.has_data {
+                ws.has_data = true;
+                if let Some(waker) = ws.waker.take() {
+                    drop(ws);
+                    waker.wake();
+                }
             }
-        };
-
-        if let Some(waker) = should_wake {
-            waker.wake();
         }
     }
+
+    pushed
+}
+
+/// Process audio data from the IO proc callback
+#[cfg(target_os = "macos")]
+fn process_audio_data(ctx: &mut AudioContext, data: &[f32]) {
+    if ctx.should_terminate.load(Ordering::Acquire) {
+        return;
+    }
+
+    // Push raw samples directly to ring buffer
+    // Let the pipeline handle all gain adjustments (post-mix 3x gain + mic normalization)
+    push_samples_nonblocking(
+        &mut ctx.producer,
+        &ctx.waker_state,
+        &ctx.dropped_samples,
+        &ctx.drop_events,
+        data,
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -336,6 +361,53 @@ impl CoreAudioStream {
     /// Get current sample rate
     pub fn sample_rate(&self) -> u32 {
         self.current_sample_rate.load(Ordering::Acquire)
+    }
+
+    /// Take and reset aggregated drop stats (dropped samples, drop events).
+    pub fn take_drop_stats(&self) -> (u64, u64) {
+        let samples = self._ctx.dropped_samples.swap(0, Ordering::Relaxed);
+        let events = self._ctx.drop_events.swap(0, Ordering::Relaxed);
+        (samples, events)
+    }
+
+    /// Drain up to `out.len()` available samples in one batch, waiting asynchronously
+    /// until at least one sample is ready or the stream is explicitly terminated.
+    /// Returns 0 only when the stream has ended.
+    pub async fn next_chunk(&mut self, out: &mut [f32]) -> usize {
+        if out.is_empty() {
+            return 0;
+        }
+        std::future::poll_fn(|cx| self.poll_chunk(cx, out)).await
+    }
+
+    fn poll_chunk(&mut self, cx: &mut Context<'_>, out: &mut [f32]) -> Poll<usize> {
+        let popped = self.consumer.pop_slice(out);
+        if popped > 0 {
+            return Poll::Ready(popped);
+        }
+
+        if self._ctx.should_terminate.load(Ordering::Acquire) {
+            return Poll::Ready(self.consumer.pop_slice(out));
+        }
+
+        {
+            let mut state = self.waker_state.lock().unwrap();
+            state.has_data = false;
+            state.waker = Some(cx.waker().clone());
+        }
+
+        // Re-check after registering the waker so a concurrent `try_lock()`
+        // miss in the real-time producer callback can never cause a lost wakeup.
+        let popped = self.consumer.pop_slice(out);
+        if popped > 0 {
+            return Poll::Ready(popped);
+        }
+
+        if self._ctx.should_terminate.load(Ordering::Acquire) {
+            return Poll::Ready(0);
+        }
+
+        Poll::Pending
     }
 }
 
@@ -352,20 +424,27 @@ impl Stream for CoreAudioStream {
             return Poll::Ready(Some(sample));
         }
 
-        // Check if we should terminate
+        // Check if we should terminate (only set on explicit drop)
         if self._ctx.should_terminate.load(Ordering::Acquire) {
-            warn!("Stream terminating due to buffer pressure");
             return match self.consumer.try_pop() {
                 Some(sample) => Poll::Ready(Some(sample)),
                 None => Poll::Ready(None),
             };
         }
 
-        // No data available, register waker and return pending
+        // No data available, register waker and re-check ring buffer
         {
             let mut state = self.waker_state.lock().unwrap();
             state.has_data = false;
             state.waker = Some(cx.waker().clone());
+        }
+
+        if let Some(sample) = self.consumer.try_pop() {
+            return Poll::Ready(Some(sample));
+        }
+
+        if self._ctx.should_terminate.load(Ordering::Acquire) {
+            return Poll::Ready(None);
         }
 
         Poll::Pending
@@ -420,6 +499,90 @@ impl Stream for CoreAudioStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn push_samples_nonblocking_survives_sustained_overflow_and_recovers() {
+        let rb = HeapRb::<f32>::new(8);
+        let (mut producer, mut consumer) = rb.split();
+        let waker_state = Mutex::new(WakerState {
+            waker: None,
+            has_data: false,
+        });
+        let dropped_samples = AtomicU64::new(0);
+        let drop_events = AtomicU64::new(0);
+
+        // Fill buffer completely
+        let pushed = push_samples_nonblocking(
+            &mut producer,
+            &waker_state,
+            &dropped_samples,
+            &drop_events,
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+        );
+        assert_eq!(pushed, 8);
+        assert_eq!(dropped_samples.load(Ordering::Relaxed), 0);
+
+        // Simulate 25 consecutive full-buffer callbacks (previously killed stream after 10)
+        for _ in 0..25 {
+            let p = push_samples_nonblocking(
+                &mut producer,
+                &waker_state,
+                &dropped_samples,
+                &drop_events,
+                &[9.0, 10.0, 11.0, 12.0],
+            );
+            assert_eq!(p, 0);
+        }
+        assert_eq!(dropped_samples.load(Ordering::Relaxed), 100);
+        assert_eq!(drop_events.load(Ordering::Relaxed), 25);
+
+        // Consumer drains, producer immediately resumes delivering fresh audio
+        let mut out = [0.0f32; 8];
+        assert_eq!(consumer.pop_slice(&mut out), 8);
+        assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+
+        let pushed_after = push_samples_nonblocking(
+            &mut producer,
+            &waker_state,
+            &dropped_samples,
+            &drop_events,
+            &[42.0, 43.0],
+        );
+        assert_eq!(pushed_after, 2);
+        let mut fresh = [0.0f32; 2];
+        assert_eq!(consumer.pop_slice(&mut fresh), 2);
+        assert_eq!(fresh, [42.0, 43.0]);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn push_samples_nonblocking_does_not_block_when_waker_locked() {
+        let rb = HeapRb::<f32>::new(16);
+        let (mut producer, mut consumer) = rb.split();
+        let waker_state = Mutex::new(WakerState {
+            waker: None,
+            has_data: false,
+        });
+        let dropped_samples = AtomicU64::new(0);
+        let drop_events = AtomicU64::new(0);
+
+        // Hold waker_state lock (simulating consumer inside poll_chunk)
+        let _guard = waker_state.lock().unwrap();
+        let pushed = push_samples_nonblocking(
+            &mut producer,
+            &waker_state,
+            &dropped_samples,
+            &drop_events,
+            &[0.5, 0.25, 0.75],
+        );
+        assert_eq!(pushed, 3);
+        drop(_guard);
+
+        let mut out = [0.0f32; 4];
+        assert_eq!(consumer.pop_slice(&mut out), 3);
+        assert_eq!(&out[..3], &[0.5, 0.25, 0.75]);
+    }
 
     #[tokio::test]
     #[cfg(target_os = "macos")]
